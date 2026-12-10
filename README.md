@@ -7,7 +7,10 @@ A beginner-friendly, dark-mode personal finance terminal and mobile-first Progre
 - **Paystub PDF & Photo Scanner:** Extracts `Employer`, `Net Pay`, `Gross Pay`, and `Pay Frequency` locally on macOS via Apple `Vision` + `PDFKit` (or optional `GEMINI_API_KEY` on cloud/Linux) without retaining temporary files.
 - **Supabase Auth & Postgres RLS:** Saves user profiles, multi-earner paystubs, living expenses, debts, and optional private paystub vault archives per account under strict Row-Level Security (`supabase/migrations/20261210000001_initial_apexledger_schema.sql`).
 - **Adaptive Debt Fast-Track & Credit Builder:** Supports Avalanche vs. Snowball payoff schedules, credit card utilization targets (`<30%` and `<10%`), starter emergency reserve checks, and score-tier guidance.
-- **Two-Phase 40-Year Monte Carlo Simulator:** Models investing during debt payoff and rolling freed-up debt payments into diversified index portfolios (`100/0`, `90/10`, `80/20`) in today's inflation-adjusted dollars.
+- **Rocket Money & Robinhood Views:** Interactive Cash-Flow Breakdown Donut, Dual-Curve Debt Burn-Down Trajectory, Live ETF Watchlist & Timeframe Charts (`1M`–`10Y`), and 10th–90th Percentile Wealth Fan Chart.
+- **2026 Payday Execution Launchpad & Rebalancer:** Routes monthly investing across 401(k) Match, Roth IRA (`$7,500/yr` 2026 cap), and Brokerage, outputs exact dollar & fractional-share buy orders using live prices, and computes zero-sell cash-flow rebalance buys.
+- **Live Market Data & Walk-Forward Neural Network (`market_data.py`, `quant_nn.py`):** Pulls 10-year weekly adjusted-close history from Yahoo Finance for `VTI`, `VXUS`, `BND`, `SPY`, `QQQ`, `VLXVX`, `FFIJX`, `SWYOX` and runs a pure-Python MLP with a 70/30 chronological walk-forward split and 13-week purge gap.
+- **Verified Math Suite:** Run `python3 tests/verify_math.py` to check amortization, rebalancer, Monte Carlo consistency, and MLP backpropagation gradients.
 
 ## Quick Start
 1. Configure `.env` (copy from `.env.example` and add your Supabase project URL & publishable key):

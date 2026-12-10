@@ -1265,4 +1265,400 @@ th {
   }
 }
 
+/* ==================== V2: ROCKET MONEY + ROBINHOOD VIEWS ==================== */
+.subnav-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+  padding-bottom: 10px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+
+.main-nav {
+  display: flex;
+  gap: 4px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  padding: 3px;
+  border-radius: 6px;
+  overflow-x: auto;
+}
+
+.nav-pill {
+  background: transparent;
+  color: var(--text-dim);
+  border: none;
+  border-radius: 4px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.nav-pill:hover {
+  color: var(--text);
+}
+
+.nav-pill.is-active {
+  background: var(--pos-dim);
+  color: var(--pos);
+}
+
+.preset-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+}
+
+.app-view {
+  display: none;
+}
+
+.app-view.is-active {
+  display: block;
+}
+
+.workspace-single {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 36px;
+}
+
+/* Rocket Money Cash Flow Donut */
+.cashflow-visual-grid {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 20px;
+  align-items: center;
+}
+
+@media (max-width: 640px) {
+  .cashflow-visual-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.donut-wrap {
+  position: relative;
+  width: 180px;
+  height: 180px;
+  margin: 0 auto;
+}
+
+#cashflow-donut {
+  width: 180px;
+  height: 180px;
+  display: block;
+}
+
+.donut-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.donut-center strong {
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.cashflow-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cf-legend-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 9px;
+  background: var(--panel-elevated);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 12px;
+}
+
+.cf-legend-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-dim);
+}
+
+.swatch-sq {
+  width: 9px;
+  height: 9px;
+  border-radius: 2px;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+/* Interactive Chart Readouts */
+.interactive-chart-box {
+  position: relative;
+}
+
+.chart-hover-readout {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+  min-height: 16px;
+}
+
+#debt-burndown-chart {
+  width: 100%;
+  height: 190px;
+  display: block;
+  cursor: crosshair;
+}
+
+#rh-price-chart {
+  width: 100%;
+  height: 220px;
+  display: block;
+  cursor: crosshair;
+}
+
+#growth-chart {
+  width: 100%;
+  height: 250px;
+  display: block;
+  cursor: crosshair;
+}
+
+.s-neg-dashed {
+  background: repeating-linear-gradient(90deg, var(--neg) 0 4px, transparent 4px 7px);
+}
+
+.s-band {
+  background: rgba(96, 165, 250, 0.35);
+  height: 8px;
+}
+
+.debt-metrics-inline {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.debt-metrics-inline strong {
+  color: var(--text);
+}
+
+.debt-metrics-inline strong.text-pos {
+  color: var(--pos);
+}
+
+.subhead-compact {
+  margin: 0 0 8px;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* Launch Checklist */
+.checklist-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.check-item {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 8px 10px;
+  background: var(--panel-elevated);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font-size: 12px;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.check-item input {
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+  accent-color: var(--pos);
+  flex-shrink: 0;
+}
+
+.check-item.is-done span {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+/* Robinhood Market Watchlist & Chart */
+.market-meta-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.watchlist-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.watch-card {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: var(--panel-elevated);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 9px 10px;
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.12s ease;
+}
+
+.watch-card:hover {
+  border-color: #343b49;
+}
+
+.watch-card.is-selected {
+  border-color: var(--pos);
+  background: rgba(16, 185, 129, 0.08);
+}
+
+.watch-sym {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.watch-role {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.watch-price-col {
+  text-align: right;
+}
+
+.watch-price {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+}
+
+.watch-ret {
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rh-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.rh-symbol-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.rh-symbol {
+  font-size: 16px;
+  letter-spacing: -0.01em;
+}
+
+.rh-price {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin-top: 2px;
+}
+
+.rh-change {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.rh-tf-pills {
+  display: flex;
+  gap: 4px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  padding: 3px;
+  border-radius: 5px;
+}
+
+.tf-btn {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  border-radius: 4px;
+  padding: 5px 9px;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.tf-btn.is-active {
+  background: var(--pos-dim);
+  color: var(--pos);
+}
+
+.rh-stats-strip,
+.nn-metrics-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.rh-stats-strip strong,
+.nn-metrics-strip strong {
+  display: block;
+  font-size: 13px;
+  margin-top: 2px;
+}
+
+.nn-score-pill {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 4px;
+  font-size: 11.5px;
+  font-weight: 650;
+  background: var(--pos-dim);
+  color: var(--pos);
+}
+
+
 

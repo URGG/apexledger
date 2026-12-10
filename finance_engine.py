@@ -106,6 +106,7 @@ def simulate_debt_payoff(
             "months_saved": 0,
             "payoff_order": [],
             "timeline": [],
+            "min_only_timeline": [],
             "high_interest_months": 0,
             "underfunded_debts": [],
         }
@@ -121,7 +122,8 @@ def simulate_debt_payoff(
         items = [dict(d) for d in active_debts]
         month = 0
         total_interest = 0.0
-        timeline: list[dict] = []
+        start_bal = round(sum(d["balance"] for d in items), 2)
+        timeline: list[dict] = [{"month": 0, "remaining_balance": start_bal}]
         payoff_order: list[dict] = []
         high_interest_months = 0
 
@@ -193,7 +195,7 @@ def simulate_debt_payoff(
         return month, total_interest, payoff_order, timeline, high_interest_months
 
     months, total_int, order, timeline, high_int_months = run_sim(extra_monthly_budget)
-    min_months, min_int, _, _, _ = run_sim(0.0)
+    min_months, min_int, _, min_timeline, _ = run_sim(0.0)
 
     total_debt = sum(d["balance"] for d in active_debts)
     high_interest_debt = sum(d["balance"] for d in active_debts if d["apr"] > 7.0)
@@ -209,6 +211,7 @@ def simulate_debt_payoff(
         "months_saved": max(0, min_months - months),
         "payoff_order": order,
         "timeline": timeline,
+        "min_only_timeline": min_timeline,
         "high_interest_months": high_int_months,
         "underfunded_debts": underfunded,
     }
@@ -439,4 +442,207 @@ def generate_adaptive_guidance(
         "recommended_full_ef": recommended_full_ef,
         "action_steps": action_steps,
         "credit_tips": credit_tips,
+    }
+
+
+ROTH_IRA_ANNUAL_LIMIT_2026 = 7500.0
+K401_ANNUAL_LIMIT_2026 = 24500.0
+
+PORTFOLIO_WEIGHTS: dict[str, dict[str, float]] = {
+    "All-Stock Growth": {"VTI": 0.70, "VXUS": 0.30, "BND": 0.00},
+    "Classic 20s (90/10)": {"VTI": 0.63, "VXUS": 0.27, "BND": 0.10},
+    "Balanced Growth (80/20)": {"VTI": 0.56, "VXUS": 0.24, "BND": 0.20},
+}
+
+TARGET_DATE_FUNDS: dict[str, dict[str, str]] = {
+    "fidelity": {"symbol": "FFIJX", "name": "Fidelity Freedom Index 2065 (Investor)", "broker_name": "Fidelity"},
+    "vanguard": {"symbol": "VLXVX", "name": "Vanguard Target Retirement 2065", "broker_name": "Vanguard"},
+    "schwab": {"symbol": "SWYOX", "name": "Schwab Target 2065 Index", "broker_name": "Charles Schwab"},
+}
+
+
+def calculate_execution_blueprint(
+    monthly_invest: float,
+    has_401k_match: bool,
+    match_monthly_cap: float,
+    brokerage: str,
+    invest_style: str,
+    target_portfolio: str,
+    live_prices: dict[str, float] | None = None,
+) -> dict:
+    """Compute exact 2026 tax-advantaged account routing and per-ticker buy orders."""
+    budget = max(0.0, float(monthly_invest))
+    prices = live_prices or {}
+
+    roth_monthly_cap = ROTH_IRA_ANNUAL_LIMIT_2026 / 12.0  # $625.00/mo in 2026
+    k401_monthly_cap = K401_ANNUAL_LIMIT_2026 / 12.0    # $2,041.67/mo in 2026
+
+    remaining = budget
+    k401_match_amt = 0.0
+    if has_401k_match and match_monthly_cap > 0 and remaining > 0:
+        k401_match_amt = min(remaining, float(match_monthly_cap), k401_monthly_cap)
+        remaining -= k401_match_amt
+
+    roth_amt = min(remaining, roth_monthly_cap)
+    remaining -= roth_amt
+
+    extra_401k_room = max(0.0, k401_monthly_cap - k401_match_amt)
+    extra_tax_adv_amt = min(remaining, extra_401k_room) if has_401k_match else 0.0
+    remaining -= extra_tax_adv_amt
+    taxable_amt = remaining
+
+    accounts = [
+        {
+            "bucket": "Employer 401(k) — Up to Match",
+            "monthly_dollars": round(k401_match_amt, 2),
+            "annual_limit": K401_ANNUAL_LIMIT_2026,
+            "why": "Instant 100% return on matched dollars; lowers taxable income today.",
+        },
+        {
+            "bucket": "Roth IRA (2026 Cap: $7,500/yr)",
+            "monthly_dollars": round(roth_amt, 2),
+            "annual_limit": ROTH_IRA_ANNUAL_LIMIT_2026,
+            "why": "Grows 100% tax-free for retirement; contributions can be withdrawn penalty-free in emergencies.",
+        },
+    ]
+    if extra_tax_adv_amt > 0:
+        accounts.append(
+            {
+                "bucket": "Additional 401(k) Contributions",
+                "monthly_dollars": round(extra_tax_adv_amt, 2),
+                "annual_limit": K401_ANNUAL_LIMIT_2026,
+                "why": "Maxes out tax-sheltered space before using a taxable brokerage.",
+            }
+        )
+    if taxable_amt > 0:
+        accounts.append(
+            {
+                "bucket": "Taxable Brokerage Account",
+                "monthly_dollars": round(taxable_amt, 2),
+                "annual_limit": None,
+                "why": "Flexible investing with no income caps or withdrawal age rules.",
+            }
+        )
+
+    broker_key = brokerage if brokerage in TARGET_DATE_FUNDS else "fidelity"
+    weights = PORTFOLIO_WEIGHTS.get(target_portfolio, PORTFOLIO_WEIGHTS["Classic 20s (90/10)"])
+
+    orders: list[dict] = []
+    if invest_style == "one_fund":
+        td = TARGET_DATE_FUNDS[broker_key]
+        sym = td["symbol"]
+        px = prices.get(sym)
+        shares = round(budget / px, 4) if (px and px > 0) else None
+        orders.append(
+            {
+                "symbol": sym,
+                "name": td["name"],
+                "weight_pct": 100.0,
+                "dollars": round(budget, 2),
+                "live_price": px,
+                "est_shares": shares,
+            }
+        )
+    else:
+        meta_names = {
+            "VTI": "Vanguard Total US Stock ETF",
+            "VXUS": "Vanguard Total International ETF",
+            "BND": "Vanguard Total US Bond ETF",
+        }
+        active_syms = [s for s, w in weights.items() if w > 0]
+        allocated_sum = 0.0
+        for idx, sym in enumerate(active_syms):
+            w = weights[sym]
+            if idx == len(active_syms) - 1:
+                dollars = round(max(0.0, budget - allocated_sum), 2)
+            else:
+                dollars = round(budget * w, 2)
+                allocated_sum += dollars
+            px = prices.get(sym)
+            shares = round(dollars / px, 4) if (px and px > 0) else None
+            orders.append(
+                {
+                    "symbol": sym,
+                    "name": meta_names[sym],
+                    "weight_pct": round(w * 100.0, 1),
+                    "dollars": dollars,
+                    "live_price": px,
+                    "est_shares": shares,
+                }
+            )
+
+    return {
+        "monthly_total": round(budget, 2),
+        "brokerage_name": TARGET_DATE_FUNDS[broker_key]["broker_name"],
+        "invest_style": invest_style,
+        "target_portfolio": target_portfolio,
+        "accounts": accounts,
+        "orders": orders,
+    }
+
+
+def calculate_rebalance_buys(
+    holdings: dict[str, float],
+    new_deposit: float,
+    target_portfolio: str,
+) -> dict:
+    """Compute exact buy-only dollar orders to rebalance toward target portfolio weights."""
+    weights = PORTFOLIO_WEIGHTS.get(target_portfolio, PORTFOLIO_WEIGHTS["Classic 20s (90/10)"])
+    syms = ["VTI", "VXUS", "BND"]
+    cur = {s: max(0.0, float(holdings.get(s, 0.0))) for s in syms}
+    deposit = max(0.0, float(new_deposit))
+    cur_total = sum(cur.values())
+    future_total = cur_total + deposit
+
+    if future_total <= 0:
+        return {
+            "current_total": 0.0,
+            "future_total": 0.0,
+            "rows": [
+                {
+                    "symbol": s,
+                    "current_dollars": 0.0,
+                    "current_pct": 0.0,
+                    "target_pct": round(weights[s] * 100.0, 1),
+                    "buy_dollars": 0.0,
+                    "post_pct": 0.0,
+                }
+                for s in syms
+            ],
+        }
+
+    deficits = {s: max(0.0, future_total * weights[s] - cur[s]) for s in syms}
+    total_deficit = sum(deficits.values())
+
+    buys: dict[str, float] = {}
+    if total_deficit > 1e-6:
+        allocated = 0.0
+        for idx, s in enumerate(syms):
+            if idx == len(syms) - 1:
+                buys[s] = round(max(0.0, deposit - allocated), 2)
+            else:
+                b = round(deposit * (deficits[s] / total_deficit), 2)
+                buys[s] = b
+                allocated += b
+    else:
+        buys = {s: round(deposit * weights[s], 2) for s in syms}
+
+    rows = []
+    for s in syms:
+        post_val = cur[s] + buys[s]
+        rows.append(
+            {
+                "symbol": s,
+                "current_dollars": round(cur[s], 2),
+                "current_pct": round((cur[s] / cur_total * 100.0) if cur_total > 0 else 0.0, 1),
+                "target_pct": round(weights[s] * 100.0, 1),
+                "buy_dollars": buys[s],
+                "post_pct": round((post_val / future_total) * 100.0, 1),
+            }
+        )
+
+    return {
+        "current_total": round(cur_total, 2),
+        "future_total": round(future_total, 2),
+        "rows": rows,
     }

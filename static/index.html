@@ -8,7 +8,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
-  <title>ApexLedger — Adaptive Cash Flow, Credit, Debt &amp; Retirement Planner</title>
+  <title>ApexLedger — Cash Flow, Investing Launchpad &amp; Live Markets</title>
   <link rel="stylesheet" href="/styles.css" />
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
 </head>
@@ -23,7 +23,7 @@
         </svg>
         <span class="brand-name">ApexLedger</span>
         <span class="brand-divider"></span>
-        <span class="brand-sub">Adaptive Personal Finance &amp; Wealth Terminal</span>
+        <span class="brand-sub">Cash Flow • Execution • Live Markets</span>
       </div>
 
       <div class="ticker-strip" aria-label="Live Financial Summary">
@@ -36,11 +36,11 @@
           <span class="ticker-val num" id="kpi-outflow">$0</span>
         </div>
         <div class="ticker-item">
-          <span class="ticker-label">Free Cash Flow <button type="button" class="tip-btn" data-tip="Money left over every month after essential bills and minimum debt payments. This is what funds your emergency savings, extra debt payoff, and investments." aria-label="Explain Free Cash Flow">?</button></span>
+          <span class="ticker-label">Free Cash Flow <button type="button" class="tip-btn" data-tip="Money left over every month after essential bills and minimum debt payments. This funds emergency savings, extra debt payoff, and investing." aria-label="Explain Free Cash Flow">?</button></span>
           <span class="ticker-val num text-pos" id="kpi-free">$0</span>
         </div>
         <div class="ticker-item">
-          <span class="ticker-label">Card Util <button type="button" class="tip-btn" data-tip="Credit Utilization = Card Balance divided by Credit Limit. Keeping this under 30% (and ideally under 10%) is one of the fastest ways to boost your credit score." aria-label="Explain Credit Utilization">?</button></span>
+          <span class="ticker-label">Card Util <button type="button" class="tip-btn" data-tip="Credit Utilization = Card Balance divided by Credit Limit. Under 30% is safe; under 10% is optimal for credit scores." aria-label="Explain Credit Utilization">?</button></span>
           <span class="ticker-val num" id="kpi-util">—</span>
         </div>
         <div class="ticker-item">
@@ -56,347 +56,645 @@
       </div>
     </div>
 
-    <!-- Preset Scenarios Bar -->
-    <div class="container preset-bar">
-      <span class="preset-label">Load Profile:</span>
-      <div class="preset-pills" id="preset-pills">
-        <button type="button" class="preset-btn is-active" data-preset="cards_and_car">Cards &amp; Car Debt</button>
-        <button type="button" class="preset-btn" data-preset="building_credit">Starting Out &amp; Building Credit</button>
-        <button type="button" class="preset-btn" data-preset="dual_income">Couple / Dual Income</button>
-        <button type="button" class="preset-btn" data-preset="debt_free">Debt-Free Investor</button>
-        <button type="button" class="preset-btn" data-preset="blank">Blank Slate ($0)</button>
+    <!-- Primary Workspace Views & Preset Switcher -->
+    <div class="container subnav-bar">
+      <nav class="main-nav" id="main-nav" aria-label="Workspace Views">
+        <button type="button" class="nav-pill is-active" data-view="cashflow">Cash Flow &amp; Debt</button>
+        <button type="button" class="nav-pill" data-view="execute">Invest &amp; Execute</button>
+        <button type="button" class="nav-pill" data-view="markets">Markets &amp; AI Model</button>
+        <button type="button" class="nav-pill" data-view="forecast">40Y Forecast &amp; Learn</button>
+      </nav>
+
+      <div class="preset-wrap">
+        <span class="preset-label">Profile:</span>
+        <div class="preset-pills" id="preset-pills">
+          <button type="button" class="preset-btn is-active" data-preset="cards_and_car">Cards &amp; Car Debt</button>
+          <button type="button" class="preset-btn" data-preset="building_credit">Building Credit</button>
+          <button type="button" class="preset-btn" data-preset="dual_income">Dual Income</button>
+          <button type="button" class="preset-btn" data-preset="debt_free">Debt-Free</button>
+          <button type="button" class="preset-btn" data-preset="blank">Blank ($0)</button>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="container workspace">
-    <!-- Left Rail: Guided 4-Step Flow -->
-    <aside class="panel-col">
-      <div class="stepper-bar">
-        <div class="step-tabs" id="step-tabs">
-          <button type="button" class="step-tab is-active" data-step="1">1. Income</button>
-          <button type="button" class="step-tab" data-step="2">2. Living</button>
-          <button type="button" class="step-tab" data-step="3">3. Debt &amp; Credit</button>
-          <button type="button" class="step-tab" data-step="4">4. Investing</button>
-        </div>
-        <button type="button" id="toggle-all-steps" class="btn-mini">Expand All</button>
-      </div>
-
-      <!-- Step 1: People & Paystubs -->
-      <section class="panel step-panel is-active" data-step-panel="1">
-        <div class="panel-header">
-          <div>
-            <h2>1. Household &amp; Paystubs</h2>
-            <span class="panel-sub">Add one or multiple jobs/partners</span>
-          </div>
-          <button type="button" id="add-income-btn" class="btn-ghost">+ Add Paystub</button>
-        </div>
-
-        <div id="income-list" class="dynamic-list"></div>
-
-        <!-- Paystub PDF / Camera Upload -->
-        <div class="scan-box">
-          <div class="scan-header">
-            <div>
-              <strong>Scan Paystub (PDF or Photo)</strong>
-              <span class="muted small">Auto-fills take-home pay &amp; schedule locally</span>
+  <main class="container">
+    <!-- ==================== VIEW 1: CASH FLOW & DEBT (ROCKET MONEY STYLE) ==================== -->
+    <section class="app-view is-active" id="view-cashflow">
+      <div class="workspace">
+        <!-- Left Rail: Guided 4-Step Input -->
+        <aside class="panel-col">
+          <div class="stepper-bar">
+            <div class="step-tabs" id="step-tabs">
+              <button type="button" class="step-tab is-active" data-step="1">1. Income</button>
+              <button type="button" class="step-tab" data-step="2">2. Living</button>
+              <button type="button" class="step-tab" data-step="3">3. Debt &amp; Credit</button>
+              <button type="button" class="step-tab" data-step="4">4. Plan</button>
             </div>
-            <div class="scan-actions">
-              <input type="file" id="paystub-file-input" accept="application/pdf,image/*" hidden />
-              <input type="file" id="paystub-camera-input" accept="image/*" capture="environment" hidden />
-              <button type="button" id="upload-paystub-btn" class="btn-mini">Upload PDF / Image</button>
-              <button type="button" id="camera-paystub-btn" class="btn-mini btn-mini-accent">Take Photo</button>
-            </div>
+            <button type="button" id="toggle-all-steps" class="btn-mini">Expand All</button>
           </div>
 
-          <label class="checkbox-row scan-vault-opt" id="vault-option-row" style="display:none;">
-            <input type="checkbox" id="archive_paystub_vault" />
-            <span>Also save file privately in my Supabase Paystub Vault</span>
-          </label>
-
-          <div id="scan-status" class="scan-status" hidden></div>
-
-          <div id="scan-preview" class="scan-preview" hidden>
-            <div class="scan-preview-head">
-              <span class="advice-tag" id="scan-confidence-tag">Detected Paystub</span>
-              <span class="muted small" id="scan-engine-tag"></span>
+          <!-- Step 1: Household & Paystubs -->
+          <section class="panel step-panel is-active" data-step-panel="1">
+            <div class="panel-header">
+              <div>
+                <h2>1. Household &amp; Paystubs</h2>
+                <span class="panel-sub">Add one or multiple jobs/partners</span>
+              </div>
+              <button type="button" id="add-income-btn" class="btn-ghost">+ Add Paystub</button>
             </div>
-            <div class="field-grid cols-3" style="margin-top:6px;">
-              <label>
-                Employer / Label
-                <input type="text" id="scan_employer" placeholder="Employer" />
+
+            <div id="income-list" class="dynamic-list"></div>
+
+            <div class="scan-box">
+              <div class="scan-header">
+                <div>
+                  <strong>Scan Paystub (PDF or Photo)</strong>
+                  <span class="muted small">Auto-fills take-home pay &amp; schedule locally</span>
+                </div>
+                <div class="scan-actions">
+                  <input type="file" id="paystub-file-input" accept="application/pdf,image/*" hidden />
+                  <input type="file" id="paystub-camera-input" accept="image/*" capture="environment" hidden />
+                  <button type="button" id="upload-paystub-btn" class="btn-mini">Upload PDF / Image</button>
+                  <button type="button" id="camera-paystub-btn" class="btn-mini btn-mini-accent">Take Photo</button>
+                </div>
+              </div>
+
+              <label class="checkbox-row scan-vault-opt" id="vault-option-row" style="display:none;">
+                <input type="checkbox" id="archive_paystub_vault" />
+                <span>Also save file privately in my Supabase Paystub Vault</span>
               </label>
+
+              <div id="scan-status" class="scan-status" hidden></div>
+
+              <div id="scan-preview" class="scan-preview" hidden>
+                <div class="scan-preview-head">
+                  <span class="advice-tag" id="scan-confidence-tag">Detected Paystub</span>
+                  <span class="muted small" id="scan-engine-tag"></span>
+                </div>
+                <div class="field-grid cols-3" style="margin-top:6px;">
+                  <label>
+                    Employer / Label
+                    <input type="text" id="scan_employer" placeholder="Employer" />
+                  </label>
+                  <label>
+                    Net Pay ($)
+                    <input type="number" id="scan_net_pay" min="0" step="10" />
+                  </label>
+                  <div class="field-label">
+                    <span>Frequency</span>
+                    <div class="custom-select" id="scan-freq-select">
+                      <input type="hidden" id="scan_frequency" value="biweekly" />
+                      <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
+                        <span class="select-value">Bi-weekly</span>
+                        <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                      </button>
+                      <ul class="select-menu" role="listbox">
+                        <li class="select-option is-selected" role="option" data-value="biweekly" data-label="Bi-weekly"><span class="opt-title">Bi-weekly</span><span class="opt-desc">Every 2 weeks • 26/yr</span></li>
+                        <li class="select-option" role="option" data-value="semimonthly" data-label="Semi-monthly"><span class="opt-title">Semi-monthly</span><span class="opt-desc">1st &amp; 15th • 24/yr</span></li>
+                        <li class="select-option" role="option" data-value="weekly" data-label="Weekly"><span class="opt-title">Weekly</span><span class="opt-desc">Every week • 52/yr</span></li>
+                        <li class="select-option" role="option" data-value="monthly" data-label="Monthly"><span class="opt-title">Monthly</span><span class="opt-desc">Once a month • 12/yr</span></li>
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+                <div class="scan-preview-btns">
+                  <button type="button" id="apply-scan-replace" class="btn-next">Update Primary Paystub</button>
+                  <button type="button" id="apply-scan-add" class="btn-secondary">+ Add as New Source</button>
+                  <button type="button" id="dismiss-scan-btn" class="btn-mini">Dismiss</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-grid cols-1" style="margin-top: 10px;">
               <label>
-                Net Pay ($)
-                <input type="number" id="scan_net_pay" min="0" step="10" />
+                Other Monthly Income / Side Hustle ($/mo)
+                <input type="number" id="extra_income" value="0" min="0" step="50" />
               </label>
+            </div>
+
+            <div class="step-footer">
+              <span></span>
+              <button type="button" class="btn-next" data-goto-step="2">Next: Living Costs →</button>
+            </div>
+          </section>
+
+          <!-- Step 2: Monthly Living Expenses -->
+          <section class="panel step-panel" data-step-panel="2">
+            <div class="panel-header">
+              <div>
+                <h2>2. Monthly Living Expenses</h2>
+                <span class="panel-sub">Core bills before debt &amp; investing</span>
+              </div>
+              <span class="panel-tag num" id="needs-pct-tag">0% of income</span>
+            </div>
+
+            <div class="field-grid cols-2">
+              <label>Rent / Mortgage ($)<input type="number" id="exp_rent" value="1350" min="0" step="25" /></label>
+              <label>Utilities &amp; Internet ($)<input type="number" id="exp_utilities" value="180" min="0" step="10" /></label>
+              <label>Groceries &amp; Household ($)<input type="number" id="exp_groceries" value="400" min="0" step="25" /></label>
+              <label>Car Ins., Gas &amp; Transit ($)<input type="number" id="exp_transport" value="280" min="0" step="25" /></label>
+              <label>Phone &amp; Subscriptions ($)<input type="number" id="exp_other" value="150" min="0" step="10" /></label>
+            </div>
+
+            <div class="step-footer">
+              <button type="button" class="btn-back" data-goto-step="1">← Back</button>
+              <button type="button" class="btn-next" data-goto-step="3">Next: Debt &amp; Credit →</button>
+            </div>
+          </section>
+
+          <!-- Step 3: Debts & Credit Profile -->
+          <section class="panel step-panel" data-step-panel="3">
+            <div class="panel-header">
+              <div>
+                <h2>3. Debts, Reserve &amp; Credit</h2>
+                <span class="panel-sub">Leave empty if you are debt-free</span>
+              </div>
+              <button type="button" id="add-debt-btn" class="btn-ghost">+ Add Debt</button>
+            </div>
+
+            <div class="field-grid cols-2" style="margin-bottom: 10px;">
               <div class="field-label">
-                <span>Frequency</span>
-                <div class="custom-select" id="scan-freq-select">
-                  <input type="hidden" id="scan_frequency" value="biweekly" />
+                <span>Credit Score Range</span>
+                <div class="custom-select" id="credit-tier-select">
+                  <input type="hidden" id="credit_tier" value="fair" />
                   <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
-                    <span class="select-value">Bi-weekly</span>
+                    <span class="select-value">Fair (670–719)</span>
                     <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
                   </button>
                   <ul class="select-menu" role="listbox">
-                    <li class="select-option is-selected" role="option" data-value="biweekly" data-label="Bi-weekly"><span class="opt-title">Bi-weekly</span><span class="opt-desc">Every 2 weeks • 26/yr</span></li>
-                    <li class="select-option" role="option" data-value="semimonthly" data-label="Semi-monthly"><span class="opt-title">Semi-monthly</span><span class="opt-desc">1st &amp; 15th • 24/yr</span></li>
-                    <li class="select-option" role="option" data-value="weekly" data-label="Weekly"><span class="opt-title">Weekly</span><span class="opt-desc">Every week • 52/yr</span></li>
-                    <li class="select-option" role="option" data-value="monthly" data-label="Monthly"><span class="opt-title">Monthly</span><span class="opt-desc">Once a month • 12/yr</span></li>
+                    <li class="select-option" role="option" data-value="none" data-label="No Credit / <580"><span class="opt-title">No Credit / &lt;580</span><span class="opt-desc">Starting from scratch or rebuilding</span></li>
+                    <li class="select-option" role="option" data-value="building" data-label="Building (580–669)"><span class="opt-title">Building (580–669)</span><span class="opt-desc">Focus on utilization &amp; on-time history</span></li>
+                    <li class="select-option is-selected" role="option" data-value="fair" data-label="Fair (670–719)"><span class="opt-title">Fair / Good (670–719)</span><span class="opt-desc">Ready to optimize below 10% util</span></li>
+                    <li class="select-option" role="option" data-value="good" data-label="Very Good (720–769)"><span class="opt-title">Very Good (720–769)</span><span class="opt-desc">Qualifies for prime loan rates</span></li>
+                    <li class="select-option" role="option" data-value="excellent" data-label="Excellent (770+)"><span class="opt-title">Excellent (770+)</span><span class="opt-desc">Maintain &amp; protect top-tier credit</span></li>
+                  </ul>
+                </div>
+              </div>
+
+              <div class="field-label">
+                <span>Payoff Strategy <button type="button" class="tip-btn" data-tip="Avalanche pays highest APR debt first (saves the most money). Snowball pays smallest balance first (faster emotional wins)." aria-label="Explain Payoff Strategy">?</button></span>
+                <div class="custom-select" id="strategy-select">
+                  <input type="hidden" id="strategy" value="avalanche" />
+                  <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="select-value">Avalanche (Highest APR)</span>
+                    <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <ul class="select-menu" role="listbox">
+                    <li class="select-option is-selected" role="option" data-value="avalanche" data-label="Avalanche (Highest APR)"><span class="opt-title">Avalanche</span><span class="opt-desc">Highest APR first • Saves most interest</span></li>
+                    <li class="select-option" role="option" data-value="snowball" data-label="Snowball (Smallest Bal)"><span class="opt-title">Snowball</span><span class="opt-desc">Smallest balance first • Fastest quick wins</span></li>
                   </ul>
                 </div>
               </div>
             </div>
-            <div class="scan-preview-btns">
-              <button type="button" id="apply-scan-replace" class="btn-next">Update Primary Paystub</button>
-              <button type="button" id="apply-scan-add" class="btn-secondary">+ Add as New Source</button>
-              <button type="button" id="dismiss-scan-btn" class="btn-mini">Dismiss</button>
+
+            <div id="debt-list" class="dynamic-list"></div>
+
+            <div class="divider"></div>
+            <div class="field-grid cols-3">
+              <label>
+                FCF to Debt (%) <button type="button" class="tip-btn" data-tip="Percent of your Free Cash Flow thrown at extra debt payoff each month." aria-label="Explain FCF to Debt">?</button>
+                <input type="number" id="extra_debt_pct" value="85" min="0" max="100" step="5" />
+              </label>
+              <label>Cash Saved ($)<input type="number" id="ef_current" value="500" min="0" step="100" /></label>
+              <label>Starter Goal ($)<input type="number" id="ef_target" value="1500" min="0" step="100" /></label>
+            </div>
+
+            <div class="step-footer">
+              <button type="button" class="btn-back" data-goto-step="2">← Back</button>
+              <button type="button" class="btn-next" data-goto-step="4">Next: Investing →</button>
+            </div>
+          </section>
+
+          <!-- Step 4: Investing Baseline -->
+          <section class="panel step-panel" data-step-panel="4">
+            <div class="panel-header">
+              <div>
+                <h2>4. Investing Baseline</h2>
+                <span class="panel-sub">Set your timeline &amp; monthly investment</span>
+              </div>
+            </div>
+
+            <div class="field-grid cols-3">
+              <label>Starting ($)<input type="number" id="inv_initial" value="1000" min="0" step="100" /></label>
+              <label>Monthly Now ($)<input type="number" id="inv_monthly" value="150" min="0" step="50" /></label>
+              <label>Horizon (Yrs)<input type="number" id="inv_years" value="40" min="5" max="50" step="1" /></label>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="roll_freed_debt" checked />
+              <span>Automatically roll freed-up debt payments into investing once debt-free</span>
+            </label>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="adjust_contrib_inflation" checked />
+              <span>Keep contributions constant in today's purchasing power (+2.5%/yr)</span>
+            </label>
+
+            <div class="phase-banner num" id="phase-banner">
+              Phase 1: $150/mo → Phase 2: $150/mo
+            </div>
+
+            <div class="step-footer">
+              <button type="button" class="btn-back" data-goto-step="3">← Back</button>
+              <button type="button" id="use-post-debt-btn" class="btn-action">Set Monthly = 50% FCF</button>
+            </div>
+          </section>
+        </aside>
+
+        <!-- Right Rocket Money Analytics Column -->
+        <section class="panel-col">
+          <!-- Rocket Money Cash Flow Breakdown -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Monthly Money Flow (Rocket Money View)</h2>
+                <span class="panel-sub">Where every dollar of your take-home pay goes this month</span>
+              </div>
+              <button type="button" class="btn-action" data-jump-view="execute">Go to Invest Launchpad →</button>
+            </div>
+
+            <div class="cashflow-visual-grid">
+              <div class="donut-wrap">
+                <svg id="cashflow-donut" viewBox="0 0 180 180" aria-label="Monthly Cash Flow Donut"></svg>
+                <div class="donut-center">
+                  <span class="muted small">Net / Mo</span>
+                  <strong class="num" id="donut-center-val">$0</strong>
+                </div>
+              </div>
+              <div id="cashflow-legend" class="cashflow-legend"></div>
+            </div>
+          </section>
+
+          <!-- Rocket Money Debt Burn-Down Chart -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Debt Burn-Down Trajectory</h2>
+                <span class="panel-sub">Hover chart to compare Accelerated Payoff vs. Minimum Payments</span>
+              </div>
+              <div class="debt-metrics-inline num">
+                <span>Fast-Track: <strong id="fast-track-time">—</strong></span>
+                <span>Minimums: <strong id="min-only-time">—</strong></span>
+                <span>Saved: <strong class="text-pos" id="interest-saved-box">$0</strong></span>
+              </div>
+            </div>
+
+            <div class="chart-box interactive-chart-box">
+              <div class="chart-hover-readout num" id="debt-hover-readout">Hover curve to inspect monthly debt balance</div>
+              <svg id="debt-burndown-chart" viewBox="0 0 640 190" preserveAspectRatio="none" aria-label="Debt burn-down chart"></svg>
+              <div class="chart-legend">
+                <span><i class="swatch s1"></i>Accelerated (<span id="legend-strat-name">Avalanche</span>)</span>
+                <span><i class="swatch s-neg-dashed"></i>Minimum Payments Only</span>
+              </div>
+            </div>
+
+            <div id="payoff-order" class="payoff-order" style="margin-top:10px;"></div>
+          </section>
+
+          <!-- Personalized Action Plan & Credit Builder -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Action Plan &amp; Credit Playbook</h2>
+                <span class="panel-sub">Tailored to your numbers, APRs, and credit profile</span>
+              </div>
+              <div class="view-tabs" id="advice-tabs">
+                <button type="button" class="view-tab is-active" data-advice-tab="plan">Action Plan</button>
+                <button type="button" class="view-tab" data-advice-tab="credit">Credit Builder</button>
+              </div>
+            </div>
+
+            <div class="advice-pane is-active" id="pane-plan">
+              <div id="action-steps-list" class="advice-list"></div>
+            </div>
+            <div class="advice-pane" id="pane-credit">
+              <div id="util-meter-box" class="util-meter-box"></div>
+              <div id="credit-tips-list" class="advice-list"></div>
+            </div>
+          </section>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: INVEST & EXECUTE (ACTION LAUNCHPAD) ==================== -->
+    <section class="app-view" id="view-execute">
+      <div class="workspace">
+        <aside class="panel-col">
+          <!-- Setup Execution Routing -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Account &amp; Brokerage Setup</h2>
+                <span class="panel-sub">Routes your monthly investment using 2026 IRS caps</span>
+              </div>
+            </div>
+
+            <div class="field-grid cols-2">
+              <div class="field-label">
+                <span>Brokerage</span>
+                <div class="custom-select" id="exec-broker-select">
+                  <input type="hidden" id="exec_brokerage" value="fidelity" />
+                  <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="select-value">Fidelity</span>
+                    <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <ul class="select-menu" role="listbox">
+                    <li class="select-option is-selected" role="option" data-value="fidelity" data-label="Fidelity"><span class="opt-title">Fidelity</span><span class="opt-desc">$0 ETFs • $1 fractional shares • FFIJX</span></li>
+                    <li class="select-option" role="option" data-value="vanguard" data-label="Vanguard"><span class="opt-title">Vanguard</span><span class="opt-desc">Pioneer of index funds • VTI / VLXVX</span></li>
+                    <li class="select-option" role="option" data-value="schwab" data-label="Charles Schwab"><span class="opt-title">Charles Schwab</span><span class="opt-desc">$0 ETFs • Strong support • SWYOX</span></li>
+                  </ul>
+                </div>
+              </div>
+
+              <div class="field-label">
+                <span>Portfolio Style</span>
+                <div class="custom-select" id="exec-style-select">
+                  <input type="hidden" id="exec_style" value="three_fund" />
+                  <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
+                    <span class="select-value">3-Fund ETFs</span>
+                    <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <ul class="select-menu" role="listbox">
+                    <li class="select-option is-selected" role="option" data-value="three_fund" data-label="3-Fund ETFs"><span class="opt-title">3-Fund ETFs</span><span class="opt-desc">VTI + VXUS + BND • Lowest fees (0.03–0.07%)</span></li>
+                    <li class="select-option" role="option" data-value="one_fund" data-label="1-Fund Target 2065"><span class="opt-title">1-Fund Target 2065</span><span class="opt-desc">Auto-rebalances forever • Zero effort</span></li>
+                  </ul>
+                </div>
+              </div>
+            </div>
+
+            <div class="field-label" style="margin-top:10px;">
+              <span>Target Mix</span>
+              <div class="custom-select" id="exec-mix-select">
+                <input type="hidden" id="exec_mix" value="Classic 20s (90/10)" />
+                <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
+                  <span class="select-value">Classic 20s (90/10)</span>
+                  <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+                <ul class="select-menu" role="listbox">
+                  <li class="select-option" role="option" data-value="All-Stock Growth" data-label="All-Stock Growth (100/0)"><span class="opt-title">All-Stock Growth (100/0)</span><span class="opt-desc">70% VTI / 30% VXUS</span></li>
+                  <li class="select-option is-selected" role="option" data-value="Classic 20s (90/10)" data-label="Classic 20s (90/10)"><span class="opt-title">Classic 20s (90/10)</span><span class="opt-desc">63% VTI / 27% VXUS / 10% BND</span></li>
+                  <li class="select-option" role="option" data-value="Balanced Growth (80/20)" data-label="Balanced Growth (80/20)"><span class="opt-title">Balanced Growth (80/20)</span><span class="opt-desc">56% VTI / 24% VXUS / 20% BND</span></li>
+                </ul>
+              </div>
+            </div>
+
+            <label class="checkbox-row">
+              <input type="checkbox" id="exec_has_401k" checked />
+              <span>My job offers a 401(k) / 403(b) match</span>
+            </label>
+
+            <div class="field-grid cols-2" style="margin-top:8px;">
+              <label>
+                Monthly Match Target ($/mo)
+                <input type="number" id="exec_match_cap" value="200" min="0" step="25" />
+              </label>
+              <label>
+                Total Monthly Invest ($/mo)
+                <input type="number" id="exec_monthly_mirror" value="150" min="0" step="50" />
+              </label>
+            </div>
+          </section>
+
+          <!-- Cash-Flow Rebalancer Inputs -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Buy-Only Rebalancer</h2>
+                <span class="panel-sub">Enter what you currently hold so new cash fixes drift without selling</span>
+              </div>
+            </div>
+            <div class="field-grid cols-2">
+              <label>Current VTI ($)<input type="number" id="reb_vti" value="0" min="0" step="50" /></label>
+              <label>Current VXUS ($)<input type="number" id="reb_vxus" value="0" min="0" step="50" /></label>
+              <label>Current BND ($)<input type="number" id="reb_bnd" value="0" min="0" step="50" /></label>
+              <label>New Deposit ($)<input type="number" id="reb_deposit" value="500" min="0" step="50" /></label>
+            </div>
+          </section>
+        </aside>
+
+        <section class="panel-col">
+          <!-- Account Waterfall + Exact Order Ticket -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>2026 Payday Account Waterfall &amp; Buy Ticket</h2>
+                <span class="panel-sub">Exact dollars per account &amp; ETF calculated using live market prices</span>
+              </div>
+              <button type="button" id="copy-ticket-btn" class="btn-action">Copy Buy Ticket</button>
+            </div>
+
+            <h3 class="subhead-compact">1. Where to Send the Money (2026 Tax Order)</h3>
+            <div id="waterfall-list" class="advice-list" style="margin-bottom:14px;"></div>
+
+            <h3 class="subhead-compact">2. Exact Ticker Buy Ticket</h3>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ticker</th>
+                    <th>Weight</th>
+                    <th>Live Price</th>
+                    <th>Est. Shares</th>
+                    <th>Buy ($)</th>
+                  </tr>
+                </thead>
+                <tbody id="order-ticket-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- Rebalance Output & Launch Checklist -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Buy-Only Rebalance Orders &amp; Launch Checklist</h2>
+                <span class="panel-sub">Track each setup milestone — saves automatically</span>
+              </div>
+            </div>
+
+            <div class="table-wrap" style="margin-bottom:14px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ETF</th>
+                    <th>Current %</th>
+                    <th>Target %</th>
+                    <th>Buy Now ($)</th>
+                    <th>New %</th>
+                  </tr>
+                </thead>
+                <tbody id="rebalance-table-body"></tbody>
+              </table>
+            </div>
+
+            <h3 class="subhead-compact">First-Time Investor Launch Checklist</h3>
+            <div id="launch-checklist" class="checklist-grid"></div>
+          </section>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: MARKETS & AI MODEL (ROBINHOOD STYLE) ==================== -->
+    <section class="app-view" id="view-markets">
+      <div class="market-meta-bar">
+        <span class="muted small" id="market-status-text">Loading live market data...</span>
+        <button type="button" id="refresh-market-btn" class="btn-mini">Refresh Live Quotes</button>
+      </div>
+
+      <div class="workspace">
+        <!-- Left Watchlist -->
+        <aside class="panel-col">
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>ETF &amp; Index Watchlist</h2>
+                <span class="panel-sub">Click any fund to inspect its live chart &amp; risk stats</span>
+              </div>
+            </div>
+            <div id="watchlist-container" class="watchlist-grid"></div>
+          </section>
+        </aside>
+
+        <!-- Right Robinhood Chart + NN Signal + Backtest -->
+        <section class="panel-col">
+          <section class="panel">
+            <div class="rh-head">
+              <div>
+                <div class="rh-symbol-row">
+                  <strong class="rh-symbol" id="rh-symbol">VTI</strong>
+                  <span class="muted" id="rh-name">Vanguard Total Stock Market ETF</span>
+                </div>
+                <div class="rh-price num" id="rh-price">$—</div>
+                <div class="rh-change num" id="rh-change">—</div>
+              </div>
+              <div class="rh-tf-pills" id="rh-timeframes">
+                <button type="button" class="tf-btn" data-tf="1m">1M</button>
+                <button type="button" class="tf-btn" data-tf="3m">3M</button>
+                <button type="button" class="tf-btn" data-tf="6m">6M</button>
+                <button type="button" class="tf-btn is-active" data-tf="1y">1Y</button>
+                <button type="button" class="tf-btn" data-tf="5y">5Y</button>
+                <button type="button" class="tf-btn" data-tf="10y">10Y</button>
+              </div>
+            </div>
+
+            <div class="chart-box interactive-chart-box" style="margin-top:10px;">
+              <svg id="rh-price-chart" viewBox="0 0 640 220" preserveAspectRatio="none" aria-label="ETF price history chart"></svg>
+            </div>
+
+            <div class="rh-stats-strip num" id="rh-stats-strip"></div>
+          </section>
+
+          <!-- Quant NN Factor Model -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>Neural Network Quantitative Ranker</h2>
+                <span class="panel-sub" id="nn-arch-sub">Walk-forward MLP on causal momentum, volatility, drawdown &amp; RSI</span>
+              </div>
+              <span class="panel-tag num" id="nn-oos-badge">OOS Hit Rate: —</span>
+            </div>
+
+            <div class="nn-metrics-strip num" id="nn-val-strip"></div>
+
+            <div class="table-wrap" style="margin-top:10px;">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Rank / ETF</th>
+                    <th>NN Score</th>
+                    <th>13W Mom</th>
+                    <th>52W DD</th>
+                    <th>10Y CAGR</th>
+                    <th>Sharpe</th>
+                  </tr>
+                </thead>
+                <tbody id="nn-rankings-body"></tbody>
+              </table>
+            </div>
+            <p class="footnote" id="nn-methodology-note" style="margin-top:8px;"></p>
+          </section>
+
+          <!-- Real 10Y Portfolio Backtests -->
+          <section class="panel">
+            <div class="panel-header">
+              <div>
+                <h2>10-Year Real Historical Backtest (VTI / VXUS / BND)</h2>
+                <span class="panel-sub">Growth of $10,000 using actual weekly adjusted-close returns</span>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Portfolio Mix</th>
+                    <th>$10k →</th>
+                    <th>10Y CAGR</th>
+                    <th>Volatility</th>
+                    <th>Sharpe</th>
+                    <th>Max Drawdown</th>
+                  </tr>
+                </thead>
+                <tbody id="backtest-table-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: 40Y FORECAST & LEARN ==================== -->
+    <section class="app-view" id="view-forecast">
+      <div class="workspace-single">
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Long-Term Wealth Fan (10th – 90th Percentile Confidence Band)</h2>
+              <span class="panel-sub num" id="projection-sub">800 Monte Carlo paths • Chart matches table to the exact dollar</span>
+            </div>
+            <span class="panel-tag num" id="total-contributed-tag">Total Put In: $0</span>
+          </div>
+
+          <div class="chart-box interactive-chart-box">
+            <div class="chart-hover-readout num" id="wealth-hover-readout">Hover chart to inspect median &amp; 10th–90th range by year</div>
+            <svg id="growth-chart" viewBox="0 0 820 250" preserveAspectRatio="none" aria-label="40-year Monte Carlo fan chart"></svg>
+            <div class="chart-legend">
+              <span><i class="swatch s1"></i>All-Stock (100/0)</span>
+              <span><i class="swatch s2"></i>Classic 20s (90/10)</span>
+              <span><i class="swatch s3"></i>Balanced (80/20)</span>
+              <span><i class="swatch s-band"></i>90/10 10th–90th Band</span>
             </div>
           </div>
-        </div>
 
-        <div class="field-grid cols-1" style="margin-top: 10px;">
-          <label>
-            Other Monthly Income / Side Hustle ($/mo)
-            <input type="number" id="extra_income" value="0" min="0" step="50" />
-          </label>
-        </div>
-
-        <div class="step-footer">
-          <span></span>
-          <button type="button" class="btn-next" data-goto-step="2">Next: Living Costs →</button>
-        </div>
-      </section>
-
-      <!-- Step 2: Monthly Living Expenses -->
-      <section class="panel step-panel" data-step-panel="2">
-        <div class="panel-header">
-          <div>
-            <h2>2. Monthly Living Expenses</h2>
-            <span class="panel-sub">Core bills before debt &amp; investing</span>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Allocation Model</th>
+                  <th>10th Pct <button type="button" class="tip-btn" data-tip="Bad-luck scenario: 90% of simulated paths finished above this value (today's purchasing power)." aria-label="Explain 10th Percentile">?</button></th>
+                  <th>Median (Real $) <button type="button" class="tip-btn" data-tip="Typical middle outcome in TODAY'S dollars (after 2.5%/yr inflation)." aria-label="Explain Median Real Dollars">?</button></th>
+                  <th>90th Pct <button type="button" class="tip-btn" data-tip="Strong-market scenario: top 10% of simulated outcomes." aria-label="Explain 90th Percentile">?</button></th>
+                </tr>
+              </thead>
+              <tbody id="portfolio-table-body"></tbody>
+            </table>
           </div>
-          <span class="panel-tag num" id="needs-pct-tag">0% of income</span>
-        </div>
+        </section>
 
-        <div class="field-grid cols-2">
-          <label>
-            Rent / Mortgage ($)
-            <input type="number" class="expense-input" id="exp_rent" value="1350" min="0" step="25" />
-          </label>
-          <label>
-            Utilities &amp; Internet ($)
-            <input type="number" class="expense-input" id="exp_utilities" value="180" min="0" step="10" />
-          </label>
-          <label>
-            Groceries &amp; Household ($)
-            <input type="number" class="expense-input" id="exp_groceries" value="400" min="0" step="25" />
-          </label>
-          <label>
-            Car Ins., Gas &amp; Transit ($)
-            <input type="number" class="expense-input" id="exp_transport" value="280" min="0" step="25" />
-          </label>
-          <label>
-            Phone &amp; Subscriptions ($)
-            <input type="number" class="expense-input" id="exp_other" value="150" min="0" step="10" />
-          </label>
-        </div>
-
-        <div class="step-footer">
-          <button type="button" class="btn-back" data-goto-step="1">← Back</button>
-          <button type="button" class="btn-next" data-goto-step="3">Next: Debt &amp; Credit →</button>
-        </div>
-      </section>
-
-      <!-- Step 3: Debts & Credit Profile -->
-      <section class="panel step-panel" data-step-panel="3">
-        <div class="panel-header">
-          <div>
-            <h2>3. Debts, Reserve &amp; Credit</h2>
-            <span class="panel-sub">Leave empty if you are debt-free</span>
-          </div>
-          <button type="button" id="add-debt-btn" class="btn-ghost">+ Add Debt</button>
-        </div>
-
-        <div class="field-grid cols-2" style="margin-bottom: 10px;">
-          <div class="field-label">
-            <span>Credit Score Range</span>
-            <div class="custom-select" id="credit-tier-select">
-              <input type="hidden" id="credit_tier" value="fair" />
-              <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
-                <span class="select-value">Fair (670–719)</span>
-                <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-              <ul class="select-menu" role="listbox">
-                <li class="select-option" role="option" data-value="none" data-label="No Credit / <580"><span class="opt-title">No Credit / &lt;580</span><span class="opt-desc">Starting from scratch or rebuilding</span></li>
-                <li class="select-option" role="option" data-value="building" data-label="Building (580–669)"><span class="opt-title">Building (580–669)</span><span class="opt-desc">Focus on utilization &amp; on-time history</span></li>
-                <li class="select-option is-selected" role="option" data-value="fair" data-label="Fair (670–719)"><span class="opt-title">Fair / Good (670–719)</span><span class="opt-desc">Ready to optimize below 10% util</span></li>
-                <li class="select-option" role="option" data-value="good" data-label="Very Good (720–769)"><span class="opt-title">Very Good (720–769)</span><span class="opt-desc">Qualifies for prime loan rates</span></li>
-                <li class="select-option" role="option" data-value="excellent" data-label="Excellent (770+)"><span class="opt-title">Excellent (770+)</span><span class="opt-desc">Maintain &amp; protect top-tier credit</span></li>
-              </ul>
+        <section class="panel">
+          <div class="panel-header">
+            <div>
+              <h2>Investing Academy &amp; Plain-English Glossary</h2>
+              <span class="panel-sub">Understand every account, index fund, and metric before moving money</span>
             </div>
-          </div>
-
-          <div class="field-label">
-            <span>Payoff Strategy <button type="button" class="tip-btn" data-tip="Avalanche pays highest APR debt first (saves the most money). Snowball pays smallest balance first (gives faster emotional wins)." aria-label="Explain Payoff Strategy">?</button></span>
-            <div class="custom-select" id="strategy-select">
-              <input type="hidden" id="strategy" value="avalanche" />
-              <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
-                <span class="select-value">Avalanche (Highest APR)</span>
-                <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              </button>
-              <ul class="select-menu" role="listbox">
-                <li class="select-option is-selected" role="option" data-value="avalanche" data-label="Avalanche (Highest APR)"><span class="opt-title">Avalanche</span><span class="opt-desc">Highest APR first • Saves most interest</span></li>
-                <li class="select-option" role="option" data-value="snowball" data-label="Snowball (Smallest Bal)"><span class="opt-title">Snowball</span><span class="opt-desc">Smallest balance first • Fastest quick wins</span></li>
-              </ul>
+            <div class="learn-subtabs" id="learn-filter-tabs" style="margin-bottom:0;">
+              <button type="button" class="learn-pill is-active" data-learn-view="howto">How to Invest (4 Steps)</button>
+              <button type="button" class="learn-pill" data-learn-view="glossary">Terms Explained</button>
             </div>
-          </div>
-        </div>
-
-        <div id="debt-list" class="dynamic-list"></div>
-
-        <div class="divider"></div>
-        <div class="field-grid cols-3">
-          <label>
-            FCF to Debt (%) <button type="button" class="tip-btn" data-tip="Percent of your Free Cash Flow thrown at extra debt payoff each month. Keeping 10–15% buffer avoids feeling squeezed." aria-label="Explain FCF to Debt">?</button>
-            <input type="number" id="extra_debt_pct" value="85" min="0" max="100" step="5" />
-          </label>
-          <label>
-            Cash Saved ($)
-            <input type="number" id="ef_current" value="500" min="0" step="100" />
-          </label>
-          <label>
-            Starter Goal ($)
-            <input type="number" id="ef_target" value="1500" min="0" step="100" />
-          </label>
-        </div>
-
-        <div class="step-footer">
-          <button type="button" class="btn-back" data-goto-step="2">← Back</button>
-          <button type="button" class="btn-next" data-goto-step="4">Next: Investing →</button>
-        </div>
-      </section>
-
-      <!-- Step 4: Long-Term Investing -->
-      <section class="panel step-panel" data-step-panel="4">
-        <div class="panel-header">
-          <div>
-            <h2>4. Long-Term Portfolio</h2>
-            <span class="panel-sub">Set your timeline &amp; monthly investment</span>
-          </div>
-        </div>
-
-        <div class="field-grid cols-3">
-          <label>
-            Starting ($)
-            <input type="number" id="inv_initial" value="1000" min="0" step="100" />
-          </label>
-          <label>
-            Monthly Now ($)
-            <input type="number" id="inv_monthly" value="150" min="0" step="50" />
-          </label>
-          <label>
-            Horizon (Yrs)
-            <input type="number" id="inv_years" value="40" min="5" max="50" step="1" />
-          </label>
-        </div>
-
-        <label class="checkbox-row">
-          <input type="checkbox" id="roll_freed_debt" checked />
-          <span>Automatically roll freed-up debt payments into investing once debt-free</span>
-        </label>
-
-        <div class="phase-banner num" id="phase-banner">
-          Phase 1: $150/mo → Phase 2: $150/mo
-        </div>
-
-        <div class="step-footer">
-          <button type="button" class="btn-back" data-goto-step="3">← Back</button>
-          <button type="button" id="use-post-debt-btn" class="btn-action">Set Monthly = 50% FCF</button>
-        </div>
-      </section>
-    </aside>
-
-    <!-- Right Terminal: Adaptive Plan, Credit Playbook & Wealth Model -->
-    <section class="panel-col">
-      <!-- Adaptive Action Plan & Credit Playbook -->
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Personalized Action Plan &amp; Credit Playbook</h2>
-            <span class="panel-sub">Adapts automatically to your income, debt APRs, and credit profile</span>
-          </div>
-          <div class="view-tabs" id="advice-tabs">
-            <button type="button" class="view-tab is-active" data-advice-tab="plan">Action Plan</button>
-            <button type="button" class="view-tab" data-advice-tab="credit">Credit Builder</button>
-            <button type="button" class="view-tab" data-advice-tab="debt">Debt Schedule</button>
-            <button type="button" class="view-tab" data-advice-tab="learn">Learn &amp; How-To</button>
-          </div>
-        </div>
-
-        <!-- Tab 1: Action Plan -->
-        <div class="advice-pane is-active" id="pane-plan">
-          <div id="action-steps-list" class="advice-list"></div>
-        </div>
-
-        <!-- Tab 2: Credit Builder -->
-        <div class="advice-pane" id="pane-credit">
-          <div id="util-meter-box" class="util-meter-box"></div>
-          <div id="credit-tips-list" class="advice-list"></div>
-        </div>
-
-        <!-- Tab 3: Debt Elimination Schedule -->
-        <div class="advice-pane" id="pane-debt">
-          <div class="debt-metrics-bar">
-            <span>Accelerated: <strong class="num" id="fast-track-time">—</strong></span>
-            <span>Minimums Only: <strong class="num" id="min-only-time">—</strong></span>
-            <span>Interest Saved: <strong class="num text-pos" id="interest-saved-box">$0</strong></span>
-          </div>
-          <div id="payoff-order" class="payoff-order"></div>
-        </div>
-
-        <!-- Tab 4: Learn & How-To Invest -->
-        <div class="advice-pane" id="pane-learn">
-          <div class="learn-subtabs" id="learn-filter-tabs">
-            <button type="button" class="learn-pill is-active" data-learn-view="howto">How to Invest (4 Steps)</button>
-            <button type="button" class="learn-pill" data-learn-view="glossary">Terms Explained</button>
           </div>
           <div id="learn-content"></div>
-        </div>
-      </section>
-
-      <!-- Long-Term Portfolio Projection -->
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2>Long-Term Retirement Projection</h2>
-            <span class="panel-sub num" id="projection-sub">800 Monte Carlo paths • Real purchasing power (2.5% inflation)</span>
-          </div>
-          <span class="panel-tag num" id="total-contributed-tag">Total Put In: $0</span>
-        </div>
-
-        <div class="chart-box">
-          <svg id="growth-chart" viewBox="0 0 640 220" preserveAspectRatio="none" aria-label="Portfolio growth projection"></svg>
-          <div class="chart-legend">
-            <span><i class="swatch s1"></i>All-Stock (70/30)</span>
-            <span><i class="swatch s2"></i>Classic 20s (90/10)</span>
-            <span><i class="swatch s3"></i>Balanced (80/20)</span>
-          </div>
-        </div>
-
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Allocation Model</th>
-                <th>10th Pct <button type="button" class="tip-btn" data-tip="Bad-luck scenario: 90% of simulated 40-year paths finished higher than this. Still adjusted for inflation." aria-label="Explain 10th Percentile">?</button></th>
-                <th>Median (Real $) <button type="button" class="tip-btn" data-tip="Typical middle outcome shown in TODAY'S buying power (after subtracting 2.5%/yr inflation)." aria-label="Explain Median Real Dollars">?</button></th>
-                <th>90th Pct <button type="button" class="tip-btn" data-tip="Strong-market scenario: top 10% of simulated outcomes." aria-label="Explain 90th Percentile">?</button></th>
-              </tr>
-            </thead>
-            <tbody id="portfolio-table-body"></tbody>
-          </table>
-        </div>
-      </section>
+        </section>
+      </div>
     </section>
   </main>
 
@@ -410,7 +708,7 @@
 
       <div id="auth-logged-out-view">
         <p class="muted small" style="margin-bottom: 12px;">
-          Sign in to save your paystubs, debts, and retirement plan securely across phone and desktop.
+          Sign in to save your paystubs, debts, checklist, and portfolio plan securely across phone and desktop.
         </p>
 
         <div class="view-tabs" id="auth-mode-tabs" style="margin-bottom: 12px;">
@@ -448,6 +746,7 @@
   </div>
 
   <script src="/supabase_sync.js"></script>
+  <script src="/charts.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -12,7 +12,13 @@ const PRESETS = {
       { category: "credit_card", name: "Rewards Visa", balance: 3200, apr: 22.9, min_payment: 95, credit_limit: 5000 },
       { category: "auto", name: "Car Loan", balance: 14500, apr: 6.2, min_payment: 310, credit_limit: 0 },
     ],
-    investing: { initial: 1000, monthly_invest: 150, years: 40, roll_freed_debt: true },
+    investing: {
+      initial: 1000,
+      monthly_invest: 150,
+      years: 40,
+      roll_freed_debt: true,
+      adjust_contrib_for_inflation: true,
+    },
   },
   building_credit: {
     incomes: [{ label: "Main Job", paystub_net: 1450, frequency: "biweekly" }],
@@ -26,7 +32,7 @@ const PRESETS = {
     debts: [
       { category: "credit_card", name: "Starter Card", balance: 450, apr: 24.9, min_payment: 35, credit_limit: 500 },
     ],
-    investing: { initial: 200, monthly_invest: 100, years: 42, roll_freed_debt: true },
+    investing: { initial: 200, monthly_invest: 100, years: 42, roll_freed_debt: true, adjust_contrib_for_inflation: true },
   },
   dual_income: {
     incomes: [
@@ -45,7 +51,7 @@ const PRESETS = {
       { category: "auto", name: "SUV Loan", balance: 18500, apr: 5.9, min_payment: 390, credit_limit: 0 },
       { category: "student", name: "Student Loan", balance: 12000, apr: 4.5, min_payment: 145, credit_limit: 0 },
     ],
-    investing: { initial: 8000, monthly_invest: 400, years: 35, roll_freed_debt: true },
+    investing: { initial: 8000, monthly_invest: 400, years: 35, roll_freed_debt: true, adjust_contrib_for_inflation: true },
   },
   debt_free: {
     incomes: [{ label: "Salary", paystub_net: 2600, frequency: "biweekly" }],
@@ -57,7 +63,7 @@ const PRESETS = {
     ef_current: 8000,
     ef_target: 7500,
     debts: [],
-    investing: { initial: 12000, monthly_invest: 1400, years: 38, roll_freed_debt: true },
+    investing: { initial: 12000, monthly_invest: 1400, years: 38, roll_freed_debt: true, adjust_contrib_for_inflation: true },
   },
   blank: {
     incomes: [{ label: "My Paystub", paystub_net: 0, frequency: "biweekly" }],
@@ -69,52 +75,60 @@ const PRESETS = {
     ef_current: 0,
     ef_target: 1000,
     debts: [],
-    investing: { initial: 0, monthly_invest: 0, years: 40, roll_freed_debt: true },
+    investing: { initial: 0, monthly_invest: 0, years: 40, roll_freed_debt: true, adjust_contrib_for_inflation: true },
   },
 };
 
 const PORTFOLIO_PLAIN_INFO = {
-  "All-Stock Growth": "100% stocks • Highest 40-year growth potential, larger drops during crashes",
+  "All-Stock Growth": "100% stocks • Highest 40Y growth potential, larger drops during crashes",
   "Classic 20s (90/10)": "90% stocks / 10% bonds • Strong growth with a small shock-absorber",
   "Balanced Growth (80/20)": "80% stocks / 20% bonds • Smoother ride if market drops make you nervous",
 };
+
+const LAUNCH_CHECKLIST_ITEMS = [
+  { id: "chk_ef", text: "Build starter cash reserve in a High-Yield Savings Account (HYSA)" },
+  { id: "chk_401k", text: "Turn on employer 401(k) contribution at least up to full company match" },
+  { id: "chk_apr", text: "Set autopay + extra snowball/avalanche payments on any >7% APR credit cards" },
+  { id: "chk_ira", text: "Open a Roth IRA (Fidelity, Vanguard, or Schwab) and link your checking account" },
+  { id: "chk_auto", text: "Enable automatic monthly fractional ETF buys + Dividend Reinvestment (DRIP)" },
+];
 
 const HOW_TO_INVEST_STEPS = [
   {
     badge: "Step 1 • Where to Open",
     title: "Use tax-advantaged accounts before a normal brokerage",
-    body: "1) Contribute to your employer 401(k) up to the full company match (that's an instant 100% return). 2) Open a Roth IRA at a major low-cost broker (Fidelity, Vanguard, or Charles Schwab) — growth and withdrawals in retirement are tax-free.",
+    body: "1) Contribute to your employer 401(k) up to the full match (instant 100% return; 2026 limit: $24,500/yr). 2) Open a Roth IRA at Fidelity, Vanguard, or Schwab (2026 cap: $7,500/yr or $625/mo) for tax-free retirement growth.",
   },
   {
     badge: "Step 2 • What to Buy",
     title: "Pick low-fee broad Index Funds or ETFs — not single stocks",
-    body: "An index fund owns hundreds of companies in one click (like the S&P 500 or Total Stock Market). Look for an Expense Ratio under 0.15% (many are 0.03%–0.08%), or pick a single Target-Date 2065 Index Fund that rebalances automatically.",
+    body: "Use a single 2065 Target-Date Index Fund (FFIJX / VLXVX / SWYOX) or a 3-Fund ETF mix (VTI + VXUS + BND) with ultra-low expense ratios (0.03%–0.12%).",
   },
   {
     badge: "Step 3 • How to Automate",
     title: "Set automatic monthly transfers (Dollar-Cost Averaging)",
-    body: "Set an auto-transfer right after payday to buy the same dollar amount every month. When prices drop, your dollars automatically buy more shares. Turn on DRIP (reinvest dividends) and ignore daily news.",
+    body: "Schedule auto-investing right after payday using fractional shares. When markets dip, your fixed dollars buy more shares automatically. Turn on DRIP to reinvest dividends.",
   },
   {
     badge: "Step 4 • Credit & Debt Rules",
     title: "Protect your credit score while clearing >7% APR debt",
-    body: "Pay every bill on time (35% of credit score) and keep credit card balances under 10–30% of your limit (30% of score). Wipe out >7% APR debt before heavy investing, then roll those old payments straight into your portfolio.",
+    body: "Pay every bill on time (35% of score) and keep card balances below 10–30% of limits (30% of score). Clear >7% APR debt first, then roll freed payments into your portfolio.",
   },
 ];
 
 const GLOSSARY_ITEMS = [
-  { term: "Net Paystub (Take-Home)", cat: "Cash Flow", def: "The actual amount hitting your bank account after federal/state taxes, health insurance, and 401(k) deductions." },
-  { term: "Free Cash Flow (FCF)", cat: "Cash Flow", def: "Monthly Net Income minus living expenses and minimum debt payments. This is the surplus you can use to build savings, crush debt, and invest." },
-  { term: "Emergency Fund (HYSA)", cat: "Cash Flow", def: "Cash kept in a High-Yield Savings Account (earning ~4%+, FDIC-insured) so sudden repairs don't force you onto a 23% credit card." },
-  { term: "APR (Annual Percentage Rate)", cat: "Debt & Credit", def: "The yearly cost of borrowing money. Clearing a 22% APR credit card gives you a guaranteed 22% return — better than any stock market average." },
-  { term: "Credit Utilization", cat: "Debt & Credit", def: "Card Balance ÷ Credit Limit. Using $3,000 of a $5,000 limit = 60% utilization (hurts score). Under 30% is safe; under 10% is ideal." },
-  { term: "Avalanche vs. Snowball", cat: "Debt & Credit", def: "Avalanche pays the highest APR debt first (saves the most money). Snowball pays the smallest balance first (gives quick motivation wins)." },
-  { term: "Index Fund / ETF", cat: "Investing", def: "A single basket holding shares of hundreds or thousands of companies (e.g., Total US Market + International). Instant diversification with very low fees." },
-  { term: "Expense Ratio", cat: "Investing", def: "The annual fee a fund charges. A 0.04% index fund costs $4/yr per $10,000 invested, whereas a 1.00% active fund costs $100/yr and compounds against you." },
-  { term: "401(k) Match & Roth IRA", cat: "Investing", def: "A 401(k) match is free employer money. A Roth IRA uses after-tax dollars today so every dollar of growth over 40 years is 100% tax-free." },
-  { term: "Dollar-Cost Averaging", cat: "Investing", def: "Investing a fixed dollar amount on a steady schedule (like every paycheck) regardless of whether the market is up or down." },
-  { term: "Real $ (Inflation-Adjusted)", cat: "Simulation", def: "Future wealth translated into TODAY'S buying power (assuming 2.5%/yr inflation), so you know what that money would actually buy today." },
-  { term: "10th / Median / 90th Pct", cat: "Simulation", def: "From 800 simulated 40-year markets: 10th Pct = unusually rough market history, Median = middle historical outcome, 90th Pct = unusually strong decades." },
+  { term: "Net Paystub (Take-Home)", cat: "Cash Flow", def: "The actual dollars deposited to your bank after taxes, insurance, and payroll deductions." },
+  { term: "Free Cash Flow (FCF)", cat: "Cash Flow", def: "Monthly Net Income minus living expenses and minimum debt payments." },
+  { term: "Emergency Fund (HYSA)", cat: "Cash Flow", def: "FDIC-insured high-yield cash cushion so unexpected bills don't land on a high-APR card." },
+  { term: "APR (Annual Percentage Rate)", cat: "Debt & Credit", def: "Yearly borrowing cost. Clearing 22% APR debt yields a guaranteed 22% risk-free return." },
+  { term: "Credit Utilization", cat: "Debt & Credit", def: "Card Balance ÷ Credit Limit. Under 30% protects your score; under 10% is optimal." },
+  { term: "Avalanche vs. Snowball", cat: "Debt & Credit", def: "Avalanche pays highest APR first (saves most $); Snowball pays smallest balance first (quick wins)." },
+  { term: "CAGR & Sharpe Ratio", cat: "Markets", def: "CAGR is average annual compounded growth. Sharpe measures return above cash per unit of risk/volatility." },
+  { term: "Max Drawdown", cat: "Markets", def: "Worst peak-to-trough drop in an asset's history—shows how rough a crash actually felt." },
+  { term: "Index Fund / ETF (VTI, VXUS, BND)", cat: "Investing", def: "Low-fee baskets owning thousands of US stocks, international stocks, or US bonds in one ticker." },
+  { term: "Roth IRA & 401(k) Match", cat: "Investing", def: "2026 IRS caps: $24,500/yr 401(k) employee limit and $7,500/yr ($625/mo) Roth IRA limit under age 50." },
+  { term: "Real $ (Inflation-Adjusted)", cat: "Simulation", def: "Future wealth translated into TODAY'S purchasing power (assuming 2.5%/yr inflation)." },
+  { term: "Walk-Forward Validation", cat: "Quant NN", def: "Testing an ML model strictly on unseen future dates after a purge gap—prevents backtest cheating." },
 ];
 
 const FREQ_OPTIONS = [
@@ -132,12 +146,25 @@ const DEBT_CAT_OPTIONS = [
   { value: "other", label: "Other Debt", desc: "Medical or misc" },
 ];
 
+const LOCAL_STORAGE_KEY = "apexledger_guest_state_v2";
+
 let incomes = [];
 let debts = [];
+let checklistState = {};
 let latestPostDebtCapacity = 0;
+let latestExecutionPlan = null;
+let marketPayload = null;
+let selectedSymbol = "VTI";
+let selectedTimeframe = "1y";
+let currentLearnView = "howto";
+let authMode = "signin";
+let pendingScanFile = null;
+let pendingScanParsed = null;
 let debounceTimer = null;
+let cloudSaveTimer = null;
 
 const fmtUSD = (val) => "$" + Math.round(Number(val || 0)).toLocaleString("en-US");
+const fmtUSDExact = (val) => "$" + Number(val || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 const fmtMonths = (m) => {
   if (!m || m <= 0) return "0 mo";
@@ -159,6 +186,7 @@ function closeAllDropdowns(except = null) {
 }
 
 function wireCustomSelect(selEl, onChange) {
+  if (!selEl) return;
   const trigger = selEl.querySelector(".select-trigger");
   const valueSpan = selEl.querySelector(".select-value");
   const hiddenInput = selEl.querySelector('input[type="hidden"]');
@@ -215,8 +243,7 @@ function setStaticDropdownValue(containerId, value) {
   if (!container) return;
   const hidden = container.querySelector('input[type="hidden"]');
   const valueSpan = container.querySelector(".select-value");
-  const options = container.querySelectorAll(".select-option");
-  options.forEach((opt) => {
+  container.querySelectorAll(".select-option").forEach((opt) => {
     const match = opt.dataset.value === value;
     opt.classList.toggle("is-selected", match);
     if (match) {
@@ -268,11 +295,8 @@ function renderIncomes() {
   container.querySelectorAll("button[data-remove-inc]").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       const idx = Number(e.target.dataset.removeInc);
-      if (incomes.length > 1) {
-        incomes.splice(idx, 1);
-      } else {
-        incomes[0].paystub_net = 0;
-      }
+      if (incomes.length > 1) incomes.splice(idx, 1);
+      else incomes[0].paystub_net = 0;
       renderIncomes();
       scheduleUpdate();
     });
@@ -356,38 +380,26 @@ function renderDebts() {
   });
 }
 
-function loadPreset(presetKey) {
-  const p = PRESETS[presetKey];
-  if (!p) return;
+function renderChecklist() {
+  const el = document.getElementById("launch-checklist");
+  if (!el) return;
+  el.innerHTML = LAUNCH_CHECKLIST_ITEMS.map((item) => {
+    const checked = Boolean(checklistState[item.id]);
+    return `
+      <label class="check-item ${checked ? "is-done" : ""}">
+        <input type="checkbox" data-chk-id="${item.id}" ${checked ? "checked" : ""} />
+        <span>${item.text}</span>
+      </label>
+    `;
+  }).join("");
 
-  incomes = JSON.parse(JSON.stringify(p.incomes));
-  debts = JSON.parse(JSON.stringify(p.debts));
-
-  document.getElementById("extra_income").value = p.extra_income;
-  document.getElementById("exp_rent").value = p.expenses.rent;
-  document.getElementById("exp_utilities").value = p.expenses.utilities;
-  document.getElementById("exp_groceries").value = p.expenses.groceries;
-  document.getElementById("exp_transport").value = p.expenses.transport;
-  document.getElementById("exp_other").value = p.expenses.other;
-  document.getElementById("extra_debt_pct").value = p.extra_debt_pct;
-  document.getElementById("ef_current").value = p.ef_current;
-  document.getElementById("ef_target").value = p.ef_target;
-
-  setStaticDropdownValue("credit-tier-select", p.credit_tier);
-  setStaticDropdownValue("strategy-select", p.strategy);
-
-  document.getElementById("inv_initial").value = p.investing.initial;
-  document.getElementById("inv_monthly").value = p.investing.monthly_invest;
-  document.getElementById("inv_years").value = p.investing.years;
-  document.getElementById("roll_freed_debt").checked = p.investing.roll_freed_debt;
-
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.preset === presetKey);
+  el.querySelectorAll("input[data-chk-id]").forEach((inp) => {
+    inp.addEventListener("change", (e) => {
+      checklistState[e.target.dataset.chkId] = e.target.checked;
+      renderChecklist();
+      scheduleCloudOrLocalSave(collectPayload());
+    });
   });
-
-  renderIncomes();
-  renderDebts();
-  runPlan();
 }
 
 function collectPayload() {
@@ -412,66 +424,84 @@ function collectPayload() {
       monthly_invest: Number(document.getElementById("inv_monthly").value || 0),
       years: Number(document.getElementById("inv_years").value || 40),
       roll_freed_debt: document.getElementById("roll_freed_debt").checked,
+      adjust_contrib_for_inflation: document.getElementById("adjust_contrib_inflation").checked,
       inflation: 0.025,
+      execution: {
+        brokerage: document.getElementById("exec_brokerage").value,
+        invest_style: document.getElementById("exec_style").value,
+        target_portfolio: document.getElementById("exec_mix").value,
+        has_401k_match: document.getElementById("exec_has_401k").checked,
+        match_monthly_cap: Number(document.getElementById("exec_match_cap").value || 0),
+        holdings: {
+          VTI: Number(document.getElementById("reb_vti").value || 0),
+          VXUS: Number(document.getElementById("reb_vxus").value || 0),
+          BND: Number(document.getElementById("reb_bnd").value || 0),
+        },
+        rebalance_deposit: Number(document.getElementById("reb_deposit").value || 0),
+        checklist: checklistState,
+      },
     },
   };
 }
 
-function renderChart(portfolios, totalYears) {
-  const svg = document.getElementById("growth-chart");
-  const W = 640;
-  const H = 220;
-  const padL = 58;
-  const padR = 14;
-  const padT = 14;
-  const padB = 24;
-
-  const maxVal = Math.max(
-    10000,
-    ...portfolios.flatMap((p) => p.curve.map((pt) => pt.value))
+function applyPlanState(state, skipSave = true) {
+  incomes = JSON.parse(
+    JSON.stringify(state.incomes?.length ? state.incomes : [{ label: "Primary Job", paystub_net: 0, frequency: "biweekly" }])
   );
+  debts = JSON.parse(JSON.stringify(state.debts || []));
 
-  const xScale = (yr) => padL + (yr / totalYears) * (W - padL - padR);
-  const yScale = (val) => H - padB - (val / maxVal) * (H - padT - padB);
+  document.getElementById("extra_income").value = state.extra_income ?? 0;
+  document.getElementById("exp_rent").value = state.expenses?.rent ?? 0;
+  document.getElementById("exp_utilities").value = state.expenses?.utilities ?? 0;
+  document.getElementById("exp_groceries").value = state.expenses?.groceries ?? 0;
+  document.getElementById("exp_transport").value = state.expenses?.transport ?? 0;
+  document.getElementById("exp_other").value = state.expenses?.other ?? 0;
+  document.getElementById("extra_debt_pct").value = state.extra_debt_pct ?? 85;
+  document.getElementById("ef_current").value = state.emergency_fund_current ?? state.ef_current ?? 0;
+  document.getElementById("ef_target").value = state.emergency_fund_target ?? state.ef_target ?? 1500;
 
-  const colors = ["#10b981", "#60a5fa", "#f59e0b"];
-  let html = `
-    <defs>
-      <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="#10b981" stop-opacity="0.22" />
-        <stop offset="100%" stop-color="#10b981" stop-opacity="0.0" />
-      </linearGradient>
-    </defs>
-  `;
+  setStaticDropdownValue("credit-tier-select", state.credit_tier || "fair");
+  setStaticDropdownValue("strategy-select", state.strategy || "avalanche");
 
-  for (let i = 0; i <= 4; i++) {
-    const val = (maxVal * i) / 4;
-    const y = yScale(val);
-    html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#222731" stroke-width="1" />`;
-    const label = val >= 1000000 ? `$${(val / 1000000).toFixed(1)}M` : `$${Math.round(val / 1000)}k`;
-    html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#6b7280">${label}</text>`;
-  }
+  const inv = state.investing || {};
+  const monthlyVal = inv.monthly_invest ?? 150;
+  document.getElementById("inv_initial").value = inv.initial ?? 1000;
+  document.getElementById("inv_monthly").value = monthlyVal;
+  document.getElementById("exec_monthly_mirror").value = monthlyVal;
+  document.getElementById("inv_years").value = inv.years ?? 40;
+  document.getElementById("roll_freed_debt").checked = inv.roll_freed_debt ?? true;
+  document.getElementById("adjust_contrib_inflation").checked = inv.adjust_contrib_for_inflation ?? true;
 
-  [0, Math.round(totalYears / 4), Math.round(totalYears / 2), Math.round((3 * totalYears) / 4), totalYears].forEach((yr) => {
-    const x = xScale(yr);
-    html += `<text x="${x}" y="${H - 5}" text-anchor="middle" font-size="10.5" fill="#6b7280">Yr ${yr}</text>`;
+  const exec = inv.execution || {};
+  setStaticDropdownValue("exec-broker-select", exec.brokerage || "fidelity");
+  setStaticDropdownValue("exec-style-select", exec.invest_style || "three_fund");
+  setStaticDropdownValue("exec-mix-select", exec.target_portfolio || "Classic 20s (90/10)");
+  document.getElementById("exec_has_401k").checked = exec.has_401k_match ?? true;
+  document.getElementById("exec_match_cap").value = exec.match_monthly_cap ?? 200;
+  document.getElementById("reb_vti").value = exec.holdings?.VTI ?? 0;
+  document.getElementById("reb_vxus").value = exec.holdings?.VXUS ?? 0;
+  document.getElementById("reb_bnd").value = exec.holdings?.BND ?? 0;
+  document.getElementById("reb_deposit").value = exec.rebalance_deposit ?? monthlyVal;
+  checklistState = exec.checklist ? { ...exec.checklist } : {};
+
+  renderIncomes();
+  renderDebts();
+  renderChecklist();
+  runPlan(skipSave);
+}
+
+function loadPreset(presetKey) {
+  const p = PRESETS[presetKey];
+  if (!p) return;
+  document.querySelectorAll(".preset-btn").forEach((btn) => {
+    btn.classList.toggle("is-active", btn.dataset.preset === presetKey);
   });
-
-  if (portfolios[0]?.curve?.length) {
-    const linePts = portfolios[0].curve.map((pt) => `${xScale(pt.year)},${yScale(pt.value)}`);
-    html += `<polygon fill="url(#areaGrad)" points="${linePts.join(" ")} ${xScale(totalYears)},${yScale(0)} ${xScale(0)},${yScale(0)}" />`;
-  }
-
-  portfolios.forEach((p, idx) => {
-    const points = p.curve.map((pt) => `${xScale(pt.year)},${yScale(pt.value)}`).join(" ");
-    html += `<polyline fill="none" stroke="${colors[idx]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${points}" />`;
-  });
-
-  svg.innerHTML = html;
+  applyPlanState(p, false);
 }
 
 function renderAdviceCards(containerId, items, tagKey) {
   const el = document.getElementById(containerId);
+  if (!el) return;
   el.innerHTML = items
     .map(
       (item) => `
@@ -483,6 +513,60 @@ function renderAdviceCards(containerId, items, tagKey) {
     `
     )
     .join("");
+}
+
+function renderExecutionAndRebalancer(exec, reb) {
+  latestExecutionPlan = exec;
+  const wfEl = document.getElementById("waterfall-list");
+  if (wfEl && exec) {
+    wfEl.innerHTML = exec.accounts
+      .map(
+        (acc) => `
+        <div class="advice-item tone-${acc.monthly_dollars > 0 ? "good" : "info"}">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <span class="advice-title" style="margin:0;">${acc.bucket}</span>
+            <strong class="num text-pos">${fmtUSDExact(acc.monthly_dollars)}/mo</strong>
+          </div>
+          <div class="advice-detail">${acc.why}</div>
+        </div>
+      `
+      )
+      .join("");
+  }
+
+  const orderBody = document.getElementById("order-ticket-body");
+  if (orderBody && exec) {
+    orderBody.innerHTML = exec.orders
+      .map(
+        (o) => `
+        <tr>
+          <td><strong>${o.symbol}</strong><br /><span class="muted small">${o.name}</span></td>
+          <td>${o.weight_pct}%</td>
+          <td>${o.live_price ? fmtUSDExact(o.live_price) : "—"}</td>
+          <td>${o.est_shares !== null ? o.est_shares.toFixed(3) : "—"}</td>
+          <td><strong class="text-pos">${fmtUSDExact(o.dollars)}</strong></td>
+        </tr>
+      `
+      )
+      .join("");
+  }
+
+  const rebBody = document.getElementById("rebalance-table-body");
+  if (rebBody && reb) {
+    rebBody.innerHTML = reb.rows
+      .map(
+        (r) => `
+        <tr>
+          <td><strong>${r.symbol}</strong> <span class="muted small">(${fmtUSD(r.current_dollars)})</span></td>
+          <td>${r.current_pct}%</td>
+          <td>${r.target_pct}%</td>
+          <td><strong class="text-pos">${fmtUSDExact(r.buy_dollars)}</strong></td>
+          <td>${r.post_pct}%</td>
+        </tr>
+      `
+      )
+      .join("");
+  }
 }
 
 function renderResults(data) {
@@ -519,13 +603,18 @@ function renderResults(data) {
 
   document.getElementById("needs-pct-tag").textContent = `${g.needs_pct}% of income`;
 
-  // Phase Banner
   const phaseBanner = document.getElementById("phase-banner");
   if (inv.switch_month > 0 && inv.phase2_monthly > inv.phase1_monthly) {
     phaseBanner.textContent = `Phase 1 (Mos 1–${inv.switch_month}): ${fmtUSD(inv.phase1_monthly)}/mo → Phase 2 (After Debt): ${fmtUSD(inv.phase2_monthly)}/mo`;
   } else {
     phaseBanner.textContent = `Steady Monthly Investment: ${fmtUSD(inv.phase1_monthly)}/mo for ${inv.years} yrs`;
   }
+
+  // Rocket Money Donut + Debt Burn-Down Chart
+  window.ApexCharts.renderCashflowDonut(cf.breakdown || {}, cf.monthly_income);
+  document.getElementById("legend-strat-name").textContent =
+    document.getElementById("strategy").value === "snowball" ? "Snowball" : "Avalanche";
+  window.ApexCharts.renderDebtBurndown(dp.timeline || [], dp.min_only_timeline || []);
 
   // Action Plan & Credit Playbook
   renderAdviceCards("action-steps-list", g.action_steps, "priority");
@@ -546,7 +635,7 @@ function renderResults(data) {
     `;
   }
 
-  // Debt Schedule Tab
+  // Debt Schedule
   document.getElementById("fast-track-time").textContent = dp.months > 0 ? fmtMonths(dp.months) : "Debt-Free";
   document.getElementById("min-only-time").textContent = dp.min_only_months > 0 ? fmtMonths(dp.min_only_months) : "—";
   document.getElementById("interest-saved-box").textContent = fmtUSD(dp.interest_saved);
@@ -574,10 +663,13 @@ function renderResults(data) {
       .join("");
   }
 
-  // Portfolio Projection
-  document.getElementById("total-contributed-tag").textContent = `Total Put In: ${fmtUSD(inv.total_contributed)}`;
+  // Execution & Rebalancer
+  renderExecutionAndRebalancer(data.execution, data.rebalance);
+
+  // 40Y Wealth Fan Chart + Table (100% consistent)
+  document.getElementById("total-contributed-tag").textContent = `Total Put In (Real $): ${fmtUSD(inv.total_contributed)}`;
   document.getElementById("projection-sub").textContent =
-    `${inv.years}-year horizon • 800 Monte Carlo paths • Real purchasing power (2.5% inflation)`;
+    `${inv.years}-year horizon • 800 Monte Carlo paths • Chart matches table to the exact dollar`;
 
   const tbody = document.getElementById("portfolio-table-body");
   tbody.innerHTML = inv.portfolios
@@ -596,47 +688,131 @@ function renderResults(data) {
     )
     .join("");
 
-  renderChart(inv.portfolios, inv.years);
+  window.ApexCharts.renderWealthFanChart(inv.portfolios, inv.years);
 }
 
-const LOCAL_STORAGE_KEY = "apexledger_guest_state_v1";
-let authMode = "signin";
-let pendingScanFile = null;
-let pendingScanParsed = null;
-let cloudSaveTimer = null;
+function renderMarketsAndNN(payload) {
+  marketPayload = payload;
+  const statusEl = document.getElementById("market-status-text");
+  const assets = payload.assets || {};
+  const nn = payload.nn || {};
+
+  if (!Object.keys(assets).length) {
+    statusEl.textContent = "Market API offline — connect to internet and click Refresh Live Quotes.";
+    return;
+  }
+
+  statusEl.textContent = `${payload.source} • Fetched ${payload.fetched_at || "recently"} (${payload.status})`;
+
+  const nnBySym = {};
+  (nn.rankings || []).forEach((r) => {
+    nnBySym[r.symbol] = r;
+  });
+
+  // Watchlist
+  const watchEl = document.getElementById("watchlist-container");
+  watchEl.innerHTML = Object.values(assets)
+    .map((a) => {
+      const m = a.metrics || {};
+      const ret1y = m.ret_1y;
+      const isUp = (ret1y ?? 0) >= 0;
+      const nnInfo = nnBySym[a.symbol];
+      return `
+        <button type="button" class="watch-card ${a.symbol === selectedSymbol ? "is-selected" : ""}" data-symbol="${a.symbol}">
+          <div>
+            <span class="watch-sym">${a.symbol}</span>
+            <span class="watch-role">${a.role}${nnInfo ? ` • NN ${nnInfo.nn_score}` : ""}</span>
+          </div>
+          ${window.ApexCharts.renderSparkline(a.points, isUp)}
+          <div class="watch-price-col num">
+            <span class="watch-price">${fmtUSDExact(a.latest_price)}</span>
+            <span class="watch-ret ${isUp ? "text-pos" : "text-neg"}">${ret1y !== null ? `${isUp ? "+" : ""}${ret1y}% 1Y` : "—"}</span>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+
+  watchEl.querySelectorAll(".watch-card").forEach((card) => {
+    card.addEventListener("click", () => {
+      selectedSymbol = card.dataset.symbol;
+      renderMarketsAndNN(marketPayload);
+    });
+  });
+
+  if (assets[selectedSymbol]) {
+    window.ApexCharts.renderRobinhoodPriceChart(assets[selectedSymbol], selectedTimeframe);
+  }
+
+  // NN Walk-Forward Section
+  if (nn.available && nn.validation) {
+    const v = nn.validation;
+    document.getElementById("nn-arch-sub").textContent = `${nn.architecture} • Target: ${nn.target}`;
+    document.getElementById("nn-oos-badge").textContent = `OOS Hit Rate: ${v.oos_directional_accuracy_pct}%`;
+
+    document.getElementById("nn-val-strip").innerHTML = `
+      <div><span class="muted small">Train Samples</span><strong>${v.train_samples.toLocaleString()} (thru ${v.train_end_date})</strong></div>
+      <div><span class="muted small">Purge Gap</span><strong>${v.purge_gap_weeks} weeks</strong></div>
+      <div><span class="muted small">Unseen Test</span><strong>${v.test_samples.toLocaleString()} (${v.test_start_date} → ${v.test_end_date})</strong></div>
+      <div><span class="muted small">Top-Pick 13W Avg</span><strong class="text-pos">${v.oos_top_pick_avg_13w_pct}% vs ${v.oos_equal_weight_avg_13w_pct}% eq</strong></div>
+    `;
+
+    document.getElementById("nn-rankings-body").innerHTML = nn.rankings
+      .map(
+        (r) => `
+        <tr>
+          <td><strong>#${r.rank} ${r.symbol}</strong><br /><span class="muted small">${r.role}</span></td>
+          <td><span class="nn-score-pill">${r.nn_score}</span></td>
+          <td class="${r.mom_13w_pct >= 0 ? "text-pos" : "text-neg"}">${r.mom_13w_pct >= 0 ? "+" : ""}${r.mom_13w_pct}%</td>
+          <td class="text-neg">${r.drawdown_52w_pct}%</td>
+          <td>${r.cagr_pct}%</td>
+          <td>${r.sharpe}</td>
+        </tr>
+      `
+      )
+      .join("");
+
+    document.getElementById("nn-methodology-note").textContent = nn.methodology_note;
+  }
+
+  // 10Y Real Backtests
+  const btBody = document.getElementById("backtest-table-body");
+  if (btBody) {
+    btBody.innerHTML = (payload.portfolio_backtests || [])
+      .map(
+        (b) => `
+        <tr>
+          <td><strong>${b.name}</strong><br /><span class="muted small">${b.years_tested}Y rebalanced history</span></td>
+          <td><strong class="text-pos">${fmtUSD(b.growth_of_10k)}</strong></td>
+          <td>${b.cagr}%</td>
+          <td>${b.ann_vol}%</td>
+          <td>${b.sharpe}</td>
+          <td class="text-neg">${b.max_drawdown}%</td>
+        </tr>
+      `
+      )
+      .join("");
+  }
+}
+
+async function fetchMarketData(force = false) {
+  const statusEl = document.getElementById("market-status-text");
+  if (force && statusEl) statusEl.textContent = "Fetching live Yahoo Finance quotes & retraining NN...";
+  try {
+    const res = await fetch(`/api/market${force ? "?refresh=1" : ""}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    renderMarketsAndNN(data);
+  } catch (_err) {
+    if (statusEl) statusEl.textContent = "Unable to load market data.";
+  }
+}
 
 function setSyncBadge(text, synced = false) {
   const badge = document.getElementById("sync-status-badge");
   if (!badge) return;
   badge.textContent = text;
   badge.classList.toggle("is-synced", synced);
-}
-
-function applyPlanState(state) {
-  incomes = JSON.parse(JSON.stringify(state.incomes?.length ? state.incomes : [{ label: "Primary Job", paystub_net: 0, frequency: "biweekly" }]));
-  debts = JSON.parse(JSON.stringify(state.debts || []));
-
-  document.getElementById("extra_income").value = state.extra_income ?? 0;
-  document.getElementById("exp_rent").value = state.expenses?.rent ?? 0;
-  document.getElementById("exp_utilities").value = state.expenses?.utilities ?? 0;
-  document.getElementById("exp_groceries").value = state.expenses?.groceries ?? 0;
-  document.getElementById("exp_transport").value = state.expenses?.transport ?? 0;
-  document.getElementById("exp_other").value = state.expenses?.other ?? 0;
-  document.getElementById("extra_debt_pct").value = state.extra_debt_pct ?? 85;
-  document.getElementById("ef_current").value = state.emergency_fund_current ?? state.ef_current ?? 0;
-  document.getElementById("ef_target").value = state.emergency_fund_target ?? state.ef_target ?? 1500;
-
-  setStaticDropdownValue("credit-tier-select", state.credit_tier || "fair");
-  setStaticDropdownValue("strategy-select", state.strategy || "avalanche");
-
-  document.getElementById("inv_initial").value = state.investing?.initial ?? 1000;
-  document.getElementById("inv_monthly").value = state.investing?.monthly_invest ?? 150;
-  document.getElementById("inv_years").value = state.investing?.years ?? 40;
-  document.getElementById("roll_freed_debt").checked = state.investing?.roll_freed_debt ?? true;
-
-  renderIncomes();
-  renderDebts();
-  runPlan(true);
 }
 
 function scheduleCloudOrLocalSave(payload) {
@@ -677,7 +853,16 @@ async function runPlan(skipSave = false) {
 
 function scheduleUpdate() {
   clearTimeout(debounceTimer);
-  debounceTimer = setTimeout(runPlan, 160);
+  debounceTimer = setTimeout(() => runPlan(false), 160);
+}
+
+function switchMainView(viewName) {
+  document.querySelectorAll("#main-nav .nav-pill").forEach((b) => {
+    b.classList.toggle("is-active", b.dataset.view === viewName);
+  });
+  document.querySelectorAll(".app-view").forEach((v) => {
+    v.classList.toggle("is-active", v.id === `view-${viewName}`);
+  });
 }
 
 function setActiveStep(stepNum) {
@@ -688,82 +873,6 @@ function setActiveStep(stepNum) {
     p.classList.toggle("is-active", p.dataset.stepPanel === String(stepNum));
   });
 }
-
-// Navigation & Events
-document.getElementById("step-tabs").addEventListener("click", (e) => {
-  const btn = e.target.closest(".step-tab");
-  if (!btn) return;
-  document.querySelector("aside.panel-col").classList.remove("show-all-steps");
-  document.getElementById("toggle-all-steps").textContent = "Expand All";
-  setActiveStep(btn.dataset.step);
-});
-
-document.querySelectorAll("[data-goto-step]").forEach((btn) => {
-  btn.addEventListener("click", () => setActiveStep(btn.dataset.gotoStep));
-});
-
-document.getElementById("toggle-all-steps").addEventListener("click", (e) => {
-  const rail = document.querySelector("aside.panel-col");
-  const isAll = rail.classList.toggle("show-all-steps");
-  e.target.textContent = isAll ? "Guided View" : "Expand All";
-});
-
-document.getElementById("advice-tabs").addEventListener("click", (e) => {
-  const btn = e.target.closest(".view-tab");
-  if (!btn) return;
-  const tab = btn.dataset.adviceTab;
-  document.querySelectorAll(".view-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
-  document.querySelectorAll(".advice-pane").forEach((p) => p.classList.toggle("is-active", p.id === `pane-${tab}`));
-});
-
-document.getElementById("preset-pills").addEventListener("click", (e) => {
-  const btn = e.target.closest(".preset-btn");
-  if (!btn) return;
-  loadPreset(btn.dataset.preset);
-});
-
-document.getElementById("add-income-btn").addEventListener("click", () => {
-  incomes.push({ label: `Income ${incomes.length + 1}`, paystub_net: 1200, frequency: "biweekly" });
-  renderIncomes();
-  scheduleUpdate();
-});
-
-document.getElementById("add-debt-btn").addEventListener("click", () => {
-  debts.push({ category: "credit_card", name: "Credit Card", balance: 1500, apr: 19.9, min_payment: 50, credit_limit: 3000 });
-  renderDebts();
-  scheduleUpdate();
-});
-
-document.getElementById("use-post-debt-btn").addEventListener("click", () => {
-  document.getElementById("inv_monthly").value = Math.round(latestPostDebtCapacity * 0.5);
-  runPlan();
-});
-
-document.querySelectorAll(".step-panel input").forEach((el) => {
-  if (
-    el.type === "file" ||
-    el.type === "hidden" ||
-    ["scan_employer", "scan_net_pay", "archive_paystub_vault"].includes(el.id)
-  ) {
-    return;
-  }
-  el.addEventListener("input", scheduleUpdate);
-  el.addEventListener("change", scheduleUpdate);
-});
-
-wireCustomSelect(document.getElementById("credit-tier-select"), scheduleUpdate);
-wireCustomSelect(document.getElementById("strategy-select"), scheduleUpdate);
-wireCustomSelect(document.getElementById("scan-freq-select"), () => {});
-
-document.addEventListener("click", () => closeAllDropdowns());
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") {
-    closeAllDropdowns();
-    document.getElementById("auth-modal-backdrop").hidden = true;
-  }
-});
-
-let currentLearnView = "howto";
 
 function renderLearnContent(filterText = "") {
   const container = document.getElementById("learn-content");
@@ -793,7 +902,7 @@ function renderLearnContent(filterText = "") {
 
   container.innerHTML = `
     <div class="glossary-search">
-      <input type="text" id="glossary-filter-input" value="${filterText.replace(/"/g, "&quot;")}" placeholder="Search terms (e.g., APR, Roth IRA, ETF, Utilization, Real $)..." />
+      <input type="text" id="glossary-filter-input" value="${filterText.replace(/"/g, "&quot;")}" placeholder="Search terms (e.g., APR, Roth IRA, Sharpe, VTI, Real $)..." />
     </div>
     <div class="glossary-list">
       ${
@@ -857,16 +966,136 @@ function initTooltips() {
     if (btn) {
       e.preventDefault();
       e.stopPropagation();
-      if (tipEl.classList.contains("is-visible") && tipEl.textContent === btn.dataset.tip) {
-        hideTip();
-      } else {
-        showTip(btn);
-      }
+      if (tipEl.classList.contains("is-visible") && tipEl.textContent === btn.dataset.tip) hideTip();
+      else showTip(btn);
     } else {
       hideTip();
     }
   });
 }
+
+// Navigation & UI Event Wiring
+document.getElementById("main-nav").addEventListener("click", (e) => {
+  const btn = e.target.closest(".nav-pill");
+  if (!btn) return;
+  switchMainView(btn.dataset.view);
+});
+
+document.querySelectorAll("[data-jump-view]").forEach((btn) => {
+  btn.addEventListener("click", () => switchMainView(btn.dataset.jumpView));
+});
+
+document.getElementById("step-tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest(".step-tab");
+  if (!btn) return;
+  document.querySelector("#view-cashflow aside.panel-col").classList.remove("show-all-steps");
+  document.getElementById("toggle-all-steps").textContent = "Expand All";
+  setActiveStep(btn.dataset.step);
+});
+
+document.querySelectorAll("[data-goto-step]").forEach((btn) => {
+  btn.addEventListener("click", () => setActiveStep(btn.dataset.gotoStep));
+});
+
+document.getElementById("toggle-all-steps").addEventListener("click", (e) => {
+  const rail = document.querySelector("#view-cashflow aside.panel-col");
+  const isAll = rail.classList.toggle("show-all-steps");
+  e.target.textContent = isAll ? "Guided View" : "Expand All";
+});
+
+document.getElementById("advice-tabs").addEventListener("click", (e) => {
+  const btn = e.target.closest(".view-tab");
+  if (!btn) return;
+  const tab = btn.dataset.adviceTab;
+  document.querySelectorAll("#advice-tabs .view-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+  document.querySelectorAll("#view-cashflow .advice-pane").forEach((p) => p.classList.toggle("is-active", p.id === `pane-${tab}`));
+});
+
+document.getElementById("preset-pills").addEventListener("click", (e) => {
+  const btn = e.target.closest(".preset-btn");
+  if (!btn) return;
+  loadPreset(btn.dataset.preset);
+});
+
+document.getElementById("add-income-btn").addEventListener("click", () => {
+  incomes.push({ label: `Income ${incomes.length + 1}`, paystub_net: 1200, frequency: "biweekly" });
+  renderIncomes();
+  scheduleUpdate();
+});
+
+document.getElementById("add-debt-btn").addEventListener("click", () => {
+  debts.push({ category: "credit_card", name: "Credit Card", balance: 1500, apr: 19.9, min_payment: 50, credit_limit: 3000 });
+  renderDebts();
+  scheduleUpdate();
+});
+
+document.getElementById("use-post-debt-btn").addEventListener("click", () => {
+  const val = Math.round(latestPostDebtCapacity * 0.5);
+  document.getElementById("inv_monthly").value = val;
+  document.getElementById("exec_monthly_mirror").value = val;
+  runPlan();
+});
+
+// Keep Monthly Now & Execution Monthly Mirror in sync
+document.getElementById("inv_monthly").addEventListener("input", (e) => {
+  document.getElementById("exec_monthly_mirror").value = e.target.value;
+});
+document.getElementById("exec_monthly_mirror").addEventListener("input", (e) => {
+  document.getElementById("inv_monthly").value = e.target.value;
+  scheduleUpdate();
+});
+
+document.querySelectorAll("#view-cashflow input, #view-execute input").forEach((el) => {
+  if (
+    el.type === "file" ||
+    el.type === "hidden" ||
+    ["scan_employer", "scan_net_pay", "archive_paystub_vault", "exec_monthly_mirror"].includes(el.id) ||
+    el.dataset.chkId
+  ) {
+    return;
+  }
+  el.addEventListener("input", scheduleUpdate);
+  el.addEventListener("change", scheduleUpdate);
+});
+
+wireCustomSelect(document.getElementById("credit-tier-select"), scheduleUpdate);
+wireCustomSelect(document.getElementById("strategy-select"), scheduleUpdate);
+wireCustomSelect(document.getElementById("scan-freq-select"), () => {});
+wireCustomSelect(document.getElementById("exec-broker-select"), scheduleUpdate);
+wireCustomSelect(document.getElementById("exec-style-select"), scheduleUpdate);
+wireCustomSelect(document.getElementById("exec-mix-select"), scheduleUpdate);
+
+document.getElementById("rh-timeframes").addEventListener("click", (e) => {
+  const btn = e.target.closest(".tf-btn");
+  if (!btn) return;
+  selectedTimeframe = btn.dataset.tf;
+  document.querySelectorAll("#rh-timeframes .tf-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
+  if (marketPayload?.assets?.[selectedSymbol]) {
+    window.ApexCharts.renderRobinhoodPriceChart(marketPayload.assets[selectedSymbol], selectedTimeframe);
+  }
+});
+
+document.getElementById("refresh-market-btn").addEventListener("click", () => fetchMarketData(true));
+
+document.getElementById("copy-ticket-btn").addEventListener("click", async () => {
+  if (!latestExecutionPlan) return;
+  const lines = [
+    `ApexLedger Payday Buy Ticket (${latestExecutionPlan.brokerage_name} • ${latestExecutionPlan.target_portfolio})`,
+    ...latestExecutionPlan.accounts.filter((a) => a.monthly_dollars > 0).map((a) => `- ${a.bucket}: ${fmtUSDExact(a.monthly_dollars)}/mo`),
+    "Orders:",
+    ...latestExecutionPlan.orders.map((o) => `- ${o.symbol} (${o.weight_pct}%): ${fmtUSDExact(o.dollars)}`),
+  ];
+  try {
+    await navigator.clipboard.writeText(lines.join("\n"));
+    const btn = document.getElementById("copy-ticket-btn");
+    btn.textContent = "Copied ✓";
+    setTimeout(() => {
+      btn.textContent = "Copy Buy Ticket";
+    }, 1800);
+  } catch (_err) {
+    // Clipboard blocked
+  }
+});
 
 document.getElementById("learn-filter-tabs")?.addEventListener("click", (e) => {
   const btn = e.target.closest(".learn-pill");
@@ -874,6 +1103,14 @@ document.getElementById("learn-filter-tabs")?.addEventListener("click", (e) => {
   currentLearnView = btn.dataset.learnView;
   document.querySelectorAll(".learn-pill").forEach((b) => b.classList.toggle("is-active", b === btn));
   renderLearnContent();
+});
+
+document.addEventListener("click", () => closeAllDropdowns());
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") {
+    closeAllDropdowns();
+    document.getElementById("auth-modal-backdrop").hidden = true;
+  }
 });
 
 // Paystub PDF / Photo Scanner
@@ -954,7 +1191,7 @@ async function commitScannedPaystub(replacePrimary) {
         archive
       );
     } catch (_err) {
-      // Non-blocking scan metadata log
+      // Non-blocking
     }
   }
 
@@ -970,7 +1207,7 @@ document.getElementById("dismiss-scan-btn").addEventListener("click", () => {
   pendingScanFile = null;
 });
 
-// Supabase Auth Modal & Cloud Sync
+// Supabase Auth Modal & Sync
 function updateAuthUI(user) {
   const loggedOutView = document.getElementById("auth-logged-out-view");
   const loggedInView = document.getElementById("auth-logged-in-view");
@@ -999,18 +1236,21 @@ async function syncFromCloudOrSeed() {
     setSyncBadge("Loading...", false);
     const cloud = await window.ApexCloud.loadUserPlan();
     if (cloud) {
-      applyPlanState({
-        incomes: cloud.incomes,
-        debts: cloud.debts,
-        extra_income: Number(cloud.profile.extra_income || 0),
-        expenses: cloud.profile.expenses,
-        credit_tier: cloud.profile.credit_tier,
-        strategy: cloud.profile.strategy,
-        extra_debt_pct: Number(cloud.profile.extra_debt_pct || 85),
-        emergency_fund_current: Number(cloud.profile.emergency_fund_current || 0),
-        emergency_fund_target: Number(cloud.profile.emergency_fund_target || 1500),
-        investing: cloud.profile.investing,
-      });
+      applyPlanState(
+        {
+          incomes: cloud.incomes,
+          debts: cloud.debts,
+          extra_income: Number(cloud.profile.extra_income || 0),
+          expenses: cloud.profile.expenses,
+          credit_tier: cloud.profile.credit_tier,
+          strategy: cloud.profile.strategy,
+          extra_debt_pct: Number(cloud.profile.extra_debt_pct || 85),
+          emergency_fund_current: Number(cloud.profile.emergency_fund_current || 0),
+          emergency_fund_target: Number(cloud.profile.emergency_fund_target || 1500),
+          investing: cloud.profile.investing,
+        },
+        true
+      );
     } else {
       await window.ApexCloud.saveUserPlan(collectPayload());
     }
@@ -1028,9 +1268,7 @@ document.getElementById("close-auth-btn").addEventListener("click", () => {
   document.getElementById("auth-modal-backdrop").hidden = true;
 });
 document.getElementById("auth-modal-backdrop").addEventListener("click", (e) => {
-  if (e.target.id === "auth-modal-backdrop") {
-    e.target.hidden = true;
-  }
+  if (e.target.id === "auth-modal-backdrop") e.target.hidden = true;
 });
 
 document.getElementById("auth-mode-tabs").addEventListener("click", (e) => {
@@ -1076,7 +1314,7 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
         await syncFromCloudOrSeed();
       } else {
         msgEl.className = "auth-msg is-success";
-        msgEl.textContent = "Account created! Check your email inbox to confirm your address, then sign in.";
+        msgEl.textContent = "Account created! Check your email inbox to confirm, then sign in.";
       }
     } else {
       const data = await window.ApexCloud.signInPassword(email, password);
@@ -1108,7 +1346,7 @@ document.getElementById("sign-out-btn").addEventListener("click", async () => {
   document.getElementById("auth-modal-backdrop").hidden = true;
 });
 
-// Boot: Restore local state if present, initialize Supabase Auth, register PWA service worker
+// Boot
 (async function bootApp() {
   initTooltips();
   renderLearnContent();
@@ -1117,7 +1355,7 @@ document.getElementById("sign-out-btn").addEventListener("click", async () => {
   try {
     const saved = localStorage.getItem(LOCAL_STORAGE_KEY);
     if (saved) {
-      applyPlanState(JSON.parse(saved));
+      applyPlanState(JSON.parse(saved), true);
       restored = true;
     }
   } catch (_err) {
@@ -1127,17 +1365,15 @@ document.getElementById("sign-out-btn").addEventListener("click", async () => {
     loadPreset("cards_and_car");
   }
 
+  fetchMarketData(false);
+
   if (window.ApexCloud) {
     const { user } = await window.ApexCloud.init(async (nextUser) => {
       updateAuthUI(nextUser);
-      if (nextUser) {
-        await syncFromCloudOrSeed();
-      }
+      if (nextUser) await syncFromCloudOrSeed();
     });
     updateAuthUI(user);
-    if (user) {
-      await syncFromCloudOrSeed();
-    }
+    if (user) await syncFromCloudOrSeed();
   }
 
   if ("serviceWorker" in navigator) {

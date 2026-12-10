@@ -1,4 +1,4 @@
-"""Local web UI server for ApexLedger (Adaptive Finance, Paystub OCR, Supabase Sync & PWA)."""
+"""Local web UI server for ApexLedger (Rocket Money + Robinhood Style Finance Terminal)."""
 
 from __future__ import annotations
 
@@ -11,24 +11,40 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 from finance_engine import (
     DebtItem,
     IncomeSource,
     analyze_credit_cards,
+    calculate_execution_blueprint,
+    calculate_rebalance_buys,
     calculate_total_monthly_income,
     generate_adaptive_guidance,
     simulate_debt_payoff,
 )
+from market_data import get_market_data
 from paystub_parser import load_env, parse_paystub_upload
+from quant_nn import run_nn_etf_analysis
 from retirement_simulator import PORTFOLIOS, percentile
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_UPLOAD_BYTES = 12 * 1024 * 1024  # 12 MB
 
+_NN_CACHE: dict[str, Any] = {"epoch": -1.0, "result": None}
 
-def simulate_two_phase_path(
+
+def get_market_and_nn(force_refresh: bool = False) -> dict[str, Any]:
+    """Return market data alongside cached walk-forward NN ETF analysis."""
+    market = get_market_data(force_refresh=force_refresh)
+    epoch = float(market.get("fetched_epoch", 0))
+    if _NN_CACHE["result"] is None or force_refresh or _NN_CACHE["epoch"] != epoch:
+        _NN_CACHE["result"] = run_nn_etf_analysis(market.get("assets", {}))
+        _NN_CACHE["epoch"] = epoch
+    return {**market, "nn": _NN_CACHE["result"]}
+
+
+def simulate_two_phase_path_checkpoints(
     initial: float,
     phase1_monthly: float,
     phase2_monthly: float,
@@ -37,22 +53,36 @@ def simulate_two_phase_path(
     annual_return: float,
     annual_volatility: float,
     inflation_rate: float,
+    checkpoints: list[int],
+    adjust_contrib_for_inflation: bool,
     rng: random.Random,
-) -> tuple[float, float]:
-    """Simulate a multi-year investment path with an optional post-debt step-up."""
+) -> tuple[dict[int, float], float]:
+    """Simulate a full path and record exact inflation-adjusted real balances at each checkpoint year."""
     months = years * 12
     dt = 1.0 / 12.0
     drift = (annual_return - 0.5 * annual_volatility**2) * dt
     vol_step = annual_volatility * math.sqrt(dt)
+    checkpoint_months = {yr * 12: yr for yr in checkpoints}
 
     balance = initial
+    real_by_year: dict[int, float] = {}
+    if 0 in checkpoints:
+        real_by_year[0] = initial
+
     for m in range(1, months + 1):
-        contrib = phase1_monthly if m <= switch_month else phase2_monthly
+        base_contrib = phase1_monthly if m <= switch_month else phase2_monthly
+        if adjust_contrib_for_inflation:
+            contrib = base_contrib * ((1.0 + inflation_rate) ** (m / 12.0))
+        else:
+            contrib = base_contrib
         shock = rng.gauss(0.0, 1.0)
         balance = balance * math.exp(drift + vol_step * shock) + contrib
 
-    inflation_factor = (1.0 + inflation_rate) ** years
-    return balance, balance / inflation_factor
+        yr = checkpoint_months.get(m)
+        if yr is not None:
+            real_by_year[yr] = balance / ((1.0 + inflation_rate) ** yr)
+
+    return real_by_year, balance
 
 
 def build_portfolio_projections(
@@ -62,21 +92,22 @@ def build_portfolio_projections(
     switch_month: int,
     years: int,
     inflation_rate: float,
+    adjust_contrib_for_inflation: bool = True,
     num_runs: int = 800,
     seed: int = 42,
 ) -> list[dict[str, Any]]:
-    """Run Monte Carlo projections and sample expected real-dollar growth curve."""
+    """Run Monte Carlo projections where chart percentiles match table statistics 1-to-1."""
     results: list[dict[str, Any]] = []
     step = 5 if years >= 15 else max(1, years // 5)
     checkpoints = sorted(set(list(range(0, years + 1, step)) + [years]))
 
     for idx, portfolio in enumerate(PORTFOLIOS):
         rng = random.Random(seed + idx)
-        real_outcomes: list[float] = []
-        nominal_outcomes: list[float] = []
+        by_year_real: dict[int, list[float]] = {yr: [] for yr in checkpoints}
+        nominal_finals: list[float] = []
 
         for _ in range(num_runs):
-            nom, real = simulate_two_phase_path(
+            path_real, final_nom = simulate_two_phase_path_checkpoints(
                 initial=initial,
                 phase1_monthly=phase1_monthly,
                 phase2_monthly=phase2_monthly,
@@ -85,34 +116,36 @@ def build_portfolio_projections(
                 annual_return=portfolio.annual_return,
                 annual_volatility=portfolio.annual_volatility,
                 inflation_rate=inflation_rate,
+                checkpoints=checkpoints,
+                adjust_contrib_for_inflation=adjust_contrib_for_inflation,
                 rng=rng,
             )
-            nominal_outcomes.append(nom)
-            real_outcomes.append(real)
+            nominal_finals.append(final_nom)
+            for yr in checkpoints:
+                by_year_real[yr].append(path_real[yr])
 
-        real_outcomes.sort()
-        nominal_outcomes.sort()
-
-        real_annual = (1.0 + portfolio.annual_return - 0.5 * portfolio.annual_volatility**2) / (
-            1.0 + inflation_rate
-        ) - 1.0
-        monthly_rate = (1.0 + real_annual) ** (1.0 / 12.0) - 1.0
+        nominal_finals.sort()
         curve: list[dict[str, float]] = []
         for yr in checkpoints:
-            bal = initial
-            for m in range(1, yr * 12 + 1):
-                contrib = phase1_monthly if m <= switch_month else phase2_monthly
-                bal = bal * (1.0 + monthly_rate) + contrib
-            curve.append({"year": yr, "value": round(bal, 0)})
+            vals = sorted(by_year_real[yr])
+            curve.append(
+                {
+                    "year": yr,
+                    "p10": round(percentile(vals, 10), 0),
+                    "value": round(percentile(vals, 50), 0),
+                    "p90": round(percentile(vals, 90), 0),
+                }
+            )
 
+        final_pt = curve[-1]
         results.append(
             {
                 "name": portfolio.name,
                 "allocation": portfolio.allocation,
-                "p10_real": round(percentile(real_outcomes, 10), 0),
-                "p50_real": round(percentile(real_outcomes, 50), 0),
-                "p90_real": round(percentile(real_outcomes, 90), 0),
-                "p50_nominal": round(percentile(nominal_outcomes, 50), 0),
+                "p10_real": final_pt["p10"],
+                "p50_real": final_pt["value"],
+                "p90_real": final_pt["p90"],
+                "p50_nominal": round(percentile(nominal_finals, 50), 0),
                 "curve": curve,
             }
         )
@@ -121,7 +154,7 @@ def build_portfolio_projections(
 
 
 class PlannerHandler(SimpleHTTPRequestHandler):
-    """Serve static frontend assets, Supabase public config, paystub OCR, and planning API."""
+    """Serve static frontend assets, Supabase config, paystub OCR, live markets, and planning API."""
 
     extensions_map = {
         **SimpleHTTPRequestHandler.extensions_map,
@@ -141,11 +174,13 @@ class PlannerHandler(SimpleHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
     def do_GET(self) -> None:
-        if self.path == "/api/config":
+        parsed = urlparse(self.path)
+        if parsed.path == "/api/config":
             env = load_env()
             self._send_json(
                 {
@@ -153,6 +188,11 @@ class PlannerHandler(SimpleHTTPRequestHandler):
                     "supabasePublishableKey": env.get("SUPABASE_PUBLISHABLE_KEY", ""),
                 }
             )
+            return
+        if parsed.path == "/api/market":
+            qs = parse_qs(parsed.query)
+            force = qs.get("refresh", ["0"])[0] == "1"
+            self._send_json(get_market_and_nn(force_refresh=force))
             return
         super().do_GET()
 
@@ -168,8 +208,7 @@ class PlannerHandler(SimpleHTTPRequestHandler):
             file_bytes = self.rfile.read(length)
             filename = unquote(self.headers.get("X-Filename", "paystub.pdf"))
             mime_type = self.headers.get("Content-Type", "")
-            result = parse_paystub_upload(file_bytes, filename=filename, mime_type=mime_type)
-            self._send_json(result)
+            self._send_json(parse_paystub_upload(file_bytes, filename=filename, mime_type=mime_type))
             return
 
         if self.path != "/api/plan":
@@ -229,6 +268,7 @@ class PlannerHandler(SimpleHTTPRequestHandler):
         free_cash_flow = monthly_income - monthly_expenses - total_min_payments
         extra_pct = min(100.0, max(0.0, float(data.get("extra_debt_pct", 85.0)))) / 100.0
         extra_for_debt = max(0.0, free_cash_flow) * extra_pct
+        unallocated_buffer = max(0.0, free_cash_flow - extra_for_debt)
 
         strategy = data.get("strategy", "avalanche")
         if strategy not in ("avalanche", "snowball"):
@@ -254,6 +294,7 @@ class PlannerHandler(SimpleHTTPRequestHandler):
         inflation = min(0.10, max(0.0, float(invest_cfg.get("inflation", 0.025))))
         monthly_invest = max(0.0, float(invest_cfg.get("monthly_invest", 500)))
         roll_freed_debt = bool(invest_cfg.get("roll_freed_debt", True))
+        adjust_contrib_for_inflation = bool(invest_cfg.get("adjust_contrib_for_inflation", True))
 
         switch_month = min(years * 12, debt_plan["months"]) if debt_plan["months"] > 0 else 0
         freed_debt_cashflow = total_min_payments + extra_for_debt if debt_plan["total_debt"] > 0 else 0.0
@@ -262,6 +303,32 @@ class PlannerHandler(SimpleHTTPRequestHandler):
             monthly_invest + freed_debt_cashflow
             if (roll_freed_debt and debt_plan["months"] > 0 and debt_plan["months"] < years * 12)
             else monthly_invest
+        )
+
+        # Execution blueprint & rebalancer
+        exec_cfg = invest_cfg.get("execution", {})
+        market_snapshot = get_market_data(force_refresh=False)
+        live_prices = {
+            sym: info["latest_price"]
+            for sym, info in market_snapshot.get("assets", {}).items()
+            if info.get("latest_price")
+        }
+        target_portfolio = exec_cfg.get("target_portfolio", "Classic 20s (90/10)")
+        execution_plan = calculate_execution_blueprint(
+            monthly_invest=monthly_invest,
+            has_401k_match=bool(exec_cfg.get("has_401k_match", True)),
+            match_monthly_cap=float(exec_cfg.get("match_monthly_cap", 200)),
+            brokerage=str(exec_cfg.get("brokerage", "fidelity")),
+            invest_style=str(exec_cfg.get("invest_style", "three_fund")),
+            target_portfolio=target_portfolio,
+            live_prices=live_prices,
+        )
+        holdings = exec_cfg.get("holdings", {"VTI": 0, "VXUS": 0, "BND": 0})
+        rebalance_deposit = float(exec_cfg.get("rebalance_deposit", monthly_invest))
+        rebalance_plan = calculate_rebalance_buys(
+            holdings=holdings,
+            new_deposit=rebalance_deposit,
+            target_portfolio=target_portfolio,
         )
 
         credit_tier = data.get("credit_tier", "fair")
@@ -289,13 +356,21 @@ class PlannerHandler(SimpleHTTPRequestHandler):
             switch_month=switch_month,
             years=years,
             inflation_rate=inflation,
+            adjust_contrib_for_inflation=adjust_contrib_for_inflation,
         )
 
-        total_contributed = (
-            initial_invest
-            + phase1_monthly * switch_month
-            + phase2_monthly * max(0, years * 12 - switch_month)
-        )
+        # Total real dollars contributed in today's purchasing power
+        if adjust_contrib_for_inflation:
+            total_contributed = (
+                initial_invest
+                + phase1_monthly * switch_month
+                + phase2_monthly * max(0, years * 12 - switch_month)
+            )
+        else:
+            total_contributed = initial_invest + sum(
+                (phase1_monthly if m <= switch_month else phase2_monthly) / ((1.0 + inflation) ** (m / 12.0))
+                for m in range(1, years * 12 + 1)
+            )
 
         self._send_json(
             {
@@ -305,19 +380,35 @@ class PlannerHandler(SimpleHTTPRequestHandler):
                     "total_min_payments": round(total_min_payments, 2),
                     "free_cash_flow": round(free_cash_flow, 2),
                     "extra_for_debt": round(extra_for_debt, 2),
+                    "unallocated_buffer": round(unallocated_buffer, 2),
                     "post_debt_invest_capacity": round(post_debt_invest_capacity, 2),
                     "emergency_gap": round(ef_gap, 2),
                     "emergency_months": ef_months,
+                    "breakdown": {
+                        "rent": round(float(expenses_dict.get("rent", 0)), 2),
+                        "bills_and_living": round(
+                            max(0.0, monthly_expenses - float(expenses_dict.get("rent", 0))), 2
+                        ),
+                        "debt_minimums": round(total_min_payments, 2),
+                        "debt_accelerated": round(extra_for_debt, 2),
+                        "investing_now": round(min(monthly_invest, max(0.0, unallocated_buffer)), 2),
+                        "remaining_buffer": round(
+                            max(0.0, unallocated_buffer - min(monthly_invest, max(0.0, unallocated_buffer))), 2
+                        ),
+                    },
                 },
                 "credit": credit_info,
                 "debt_plan": debt_plan,
                 "guidance": guidance,
+                "execution": execution_plan,
+                "rebalance": rebalance_plan,
                 "investing": {
                     "initial": initial_invest,
                     "phase1_monthly": round(phase1_monthly, 0),
                     "phase2_monthly": round(phase2_monthly, 0),
                     "switch_month": switch_month,
                     "years": years,
+                    "adjust_contrib_for_inflation": adjust_contrib_for_inflation,
                     "total_contributed": round(total_contributed, 0),
                     "portfolios": portfolios,
                 },

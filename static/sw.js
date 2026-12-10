@@ -1,5 +1,5 @@
-const CACHE_NAME = "apexledger-shell-v1";
-const SHELL_ASSETS = ["/", "/styles.css", "/app.js", "/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "apexledger-shell-v2";
+const SHELL_ASSETS = ["/", "/styles.css", "/charts.js", "/supabase_sync.js", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

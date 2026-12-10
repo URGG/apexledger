@@ -1,0 +1,245 @@
+"""Live & cached historical market data service using Yahoo Finance chart API."""
+
+from __future__ import annotations
+
+import json
+import math
+import urllib.request
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+PROJECT_ROOT = Path(__file__).resolve().parent
+CACHE_DIR = PROJECT_ROOT / "cache"
+CACHE_FILE = CACHE_DIR / "market_cache.json"
+CACHE_TTL_SECONDS = 900  # 15 minutes
+
+TRACKED_ASSETS: dict[str, dict[str, str]] = {
+    "VTI": {"name": "Vanguard Total Stock Market ETF", "role": "US Stocks", "expense": "0.03%"},
+    "VXUS": {"name": "Vanguard Total Intl Stock ETF", "role": "Intl Stocks", "expense": "0.07%"},
+    "BND": {"name": "Vanguard Total Bond Market ETF", "role": "US Bonds", "expense": "0.03%"},
+    "SPY": {"name": "SPDR S&P 500 ETF Trust", "role": "US Large Cap", "expense": "0.09%"},
+    "QQQ": {"name": "Invesco QQQ Trust (Nasdaq-100)", "role": "US Growth/Tech", "expense": "0.20%"},
+    "VLXVX": {"name": "Vanguard Target Retirement 2065", "role": "Target Date (Vanguard)", "expense": "0.08%"},
+    "FFIJX": {"name": "Fidelity Freedom Index 2065", "role": "Target Date (Fidelity)", "expense": "0.12%"},
+    "SWYOX": {"name": "Schwab Target 2065 Index", "role": "Target Date (Schwab)", "expense": "0.08%"},
+}
+
+CORE_ETF_SYMBOLS = ["VTI", "VXUS", "BND", "SPY", "QQQ"]
+
+
+def _fetch_yahoo_chart(symbol: str, range_str: str = "10y", interval: str = "1wk") -> dict[str, Any]:
+    """Fetch adjusted-close historical time series from Yahoo Finance."""
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_str}&interval={interval}"
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ApexLedger)"})
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+
+    result = raw["chart"]["result"][0]
+    meta = result["meta"]
+    timestamps = result.get("timestamp", [])
+    quote = result["indicators"]["quote"][0]
+    raw_closes = quote.get("close", [])
+    adj_list = result["indicators"].get("adjclose", [{}])[0].get("adjclose", raw_closes)
+
+    points: list[dict[str, Any]] = []
+    for ts, close_v, adj_v in zip(timestamps, raw_closes, adj_list):
+        val = adj_v if adj_v is not None else close_v
+        if val is None or val <= 0:
+            continue
+        dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
+        points.append(
+            {
+                "t": int(ts),
+                "date": dt_str,
+                "price": round(float(close_v if close_v is not None else val), 4),
+                "adj": round(float(val), 4),
+            }
+        )
+
+    latest_price = float(meta.get("regularMarketPrice") or (points[-1]["price"] if points else 0.0))
+    return {
+        "symbol": symbol,
+        "name": TRACKED_ASSETS.get(symbol, {}).get("name", symbol),
+        "role": TRACKED_ASSETS.get(symbol, {}).get("role", "ETF"),
+        "expense": TRACKED_ASSETS.get(symbol, {}).get("expense", "—"),
+        "latest_price": round(latest_price, 2),
+        "points": points,
+    }
+
+
+def compute_series_metrics(points: list[dict[str, Any]], risk_free_rate: float = 0.04) -> dict[str, Any]:
+    """Compute exact CAGR, annualized volatility, Sharpe ratio, max drawdown, and period returns."""
+    if len(points) < 4:
+        return {
+            "cagr": 0.0,
+            "ann_vol": 0.0,
+            "sharpe": 0.0,
+            "max_drawdown": 0.0,
+            "ret_1m": None,
+            "ret_3m": None,
+            "ret_6m": None,
+            "ret_1y": None,
+            "ret_5y": None,
+            "ret_all": 0.0,
+        }
+
+    prices = [p["adj"] for p in points]
+    n = len(prices)
+    years = max((points[-1]["t"] - points[0]["t"]) / (365.25 * 86400.0), (n - 1) / 52.0)
+
+    cagr = (prices[-1] / prices[0]) ** (1.0 / years) - 1.0 if years > 0 else 0.0
+
+    # Weekly simple returns
+    weekly_rets = [(prices[i] / prices[i - 1]) - 1.0 for i in range(1, n)]
+    mean_w = sum(weekly_rets) / len(weekly_rets)
+    var_w = sum((r - mean_w) ** 2 for r in weekly_rets) / max(1, len(weekly_rets) - 1)
+    ann_vol = math.sqrt(var_w) * math.sqrt(52.0)
+
+    sharpe = (cagr - risk_free_rate) / ann_vol if ann_vol > 1e-8 else 0.0
+
+    peak = prices[0]
+    max_dd = 0.0
+    for px in prices:
+        if px > peak:
+            peak = px
+        dd = (px - peak) / peak
+        if dd < max_dd:
+            max_dd = dd
+
+    def lookback_ret(weeks_back: int) -> float | None:
+        if n <= weeks_back:
+            return None
+        base = prices[-1 - weeks_back]
+        return round(((prices[-1] / base) - 1.0) * 100.0, 2) if base > 0 else None
+
+    return {
+        "cagr": round(cagr * 100.0, 2),
+        "ann_vol": round(ann_vol * 100.0, 2),
+        "sharpe": round(sharpe, 2),
+        "max_drawdown": round(max_dd * 100.0, 2),
+        "ret_1m": lookback_ret(4),
+        "ret_3m": lookback_ret(13),
+        "ret_6m": lookback_ret(26),
+        "ret_1y": lookback_ret(52),
+        "ret_5y": lookback_ret(260),
+        "ret_all": round(((prices[-1] / prices[0]) - 1.0) * 100.0, 2),
+    }
+
+
+def compute_portfolio_backtests(assets: dict[str, dict[str, Any]]) -> list[dict[str, Any]]:
+    """Backtest All-Stock (70/30), Classic 90/10, and Balanced 80/20 on aligned real ETF history."""
+    required = ["VTI", "VXUS", "BND"]
+    if not all(sym in assets and len(assets[sym].get("points", [])) >= 52 for sym in required):
+        return []
+
+    date_maps = {
+        sym: {pt["date"]: pt["adj"] for pt in assets[sym]["points"]}
+        for sym in required
+    }
+    common_dates = sorted(set(date_maps["VTI"]) & set(date_maps["VXUS"]) & set(date_maps["BND"]))
+    if len(common_dates) < 52:
+        return []
+
+    mixes = [
+        ("All-Stock Growth", {"VTI": 0.70, "VXUS": 0.30, "BND": 0.00}),
+        ("Classic 20s (90/10)", {"VTI": 0.63, "VXUS": 0.27, "BND": 0.10}),
+        ("Balanced Growth (80/20)", {"VTI": 0.56, "VXUS": 0.24, "BND": 0.20}),
+    ]
+
+    out: list[dict[str, Any]] = []
+    for name, weights in mixes:
+        # Monthly/weekly rebalanced portfolio index starting at $10,000
+        value = 10000.0
+        sim_points: list[dict[str, Any]] = [{"t": 0, "date": common_dates[0], "adj": value}]
+        for i in range(1, len(common_dates)):
+            d_prev = common_dates[i - 1]
+            d_curr = common_dates[i]
+            port_ret = sum(
+                weights[s] * ((date_maps[s][d_curr] / date_maps[s][d_prev]) - 1.0)
+                for s in required
+            )
+            value *= 1.0 + port_ret
+            ts = int(datetime.strptime(d_curr, "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp())
+            sim_points.append({"t": ts, "date": d_curr, "adj": round(value, 2)})
+
+        # Match real start timestamp
+        sim_points[0]["t"] = int(
+            datetime.strptime(common_dates[0], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
+        )
+        metrics = compute_series_metrics(sim_points)
+        out.append(
+            {
+                "name": name,
+                "weights": weights,
+                "years_tested": round((sim_points[-1]["t"] - sim_points[0]["t"]) / (365.25 * 86400.0), 1),
+                "growth_of_10k": round(value, 0),
+                **metrics,
+            }
+        )
+    return out
+
+
+def _read_cache() -> dict[str, Any] | None:
+    if not CACHE_FILE.exists():
+        return None
+    try:
+        return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _write_cache(payload: dict[str, Any]) -> None:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+
+
+def get_market_data(force_refresh: bool = False) -> dict[str, Any]:
+    """Return live Yahoo Finance data (cached up to 15 min), falling back cleanly to last snapshot."""
+    cached = _read_cache()
+    now_ts = datetime.now(timezone.utc).timestamp()
+
+    if not force_refresh and cached:
+        age = now_ts - float(cached.get("fetched_epoch", 0))
+        if age <= CACHE_TTL_SECONDS and cached.get("assets"):
+            return {**cached, "status": "cached_fresh"}
+
+    assets: dict[str, Any] = {}
+    errors: list[str] = []
+    for sym in TRACKED_ASSETS:
+        try:
+            item = _fetch_yahoo_chart(sym, range_str="10y", interval="1wk")
+            item["metrics"] = compute_series_metrics(item["points"])
+            assets[sym] = item
+        except Exception as exc:
+            errors.append(f"{sym}: {exc}")
+
+    if len(assets) >= 3:
+        payload = {
+            "source": "Yahoo Finance (Adjusted Close Weekly)",
+            "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+            "fetched_epoch": now_ts,
+            "status": "live" if not errors else "partial_live",
+            "assets": assets,
+            "portfolio_backtests": compute_portfolio_backtests(assets),
+            "errors": errors,
+        }
+        _write_cache(payload)
+        return payload
+
+    if cached and cached.get("assets"):
+        return {
+            **cached,
+            "status": "offline_snapshot",
+            "errors": errors,
+        }
+
+    return {
+        "source": "Unavailable (Offline)",
+        "fetched_at": None,
+        "fetched_epoch": 0,
+        "status": "offline_unavailable",
+        "assets": {},
+        "portfolio_backtests": [],
+        "errors": errors,
+    }
