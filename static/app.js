@@ -1173,7 +1173,7 @@ async function handlePaystubFile(file) {
     confTag.textContent =
       parsed.net_pay != null
         ? `Paystub Detected (${parsed.confidence || "medium"} confidence)`
-        : "Could not read Net Pay — enter manually below";
+        : parsed.warning || "Could not read Net Pay — enter manually below";
     document.getElementById("scan-engine-tag").textContent = parsed.engine || "";
 
     statusEl.hidden = true;

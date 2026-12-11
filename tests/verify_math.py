@@ -19,6 +19,7 @@ from finance_engine import (
     simulate_debt_payoff,
 )
 from market_data import compute_series_metrics
+from paystub_parser import extract_paystub_fields
 from quant_nn import PurePythonMLP
 
 
@@ -122,9 +123,33 @@ def test_market_metrics_and_nn_gradients() -> None:
     assert max_err < 1e-7, f"NN gradient error too large: {max_err}"
 
 
+def test_paystub_text_parsing() -> None:
+    # 1. Two-column joined row with YTD and OCR comma-space artifact
+    s1 = """NORTHSTAR LOGISTICS LLC
+Pay Frequency: Semi-Monthly
+Gross Earnings   $3,100.00   $62,000.00
+Total Taxes      $520.00
+Net Pay          $2, 430.50   $48,610.00"""
+    r1 = extract_paystub_fields(s1)
+    assert r1["net_pay"] == 2430.50, r1
+    assert r1["gross_pay"] == 3100.00, r1
+    assert r1["frequency"] == "semimonthly", r1
+
+    # 2. Horizontal summary table row
+    s2 = """BLUEWAVE HEALTH INC
+Period: 11/01/2026 - 11/14/2026
+Gross Pay      Deductions     Taxes          Net Pay
+$2,500.00      $150.00        $400.00        $1,950.00"""
+    r2 = extract_paystub_fields(s2)
+    assert r2["net_pay"] == 1950.00, r2
+    assert r2["gross_pay"] == 2500.00, r2
+    assert r2["frequency"] == "biweekly", r2
+
+
 if __name__ == "__main__":
     test_income_and_debt_math()
     test_execution_and_rebalancer_math()
     test_monte_carlo_chart_table_consistency()
     test_market_metrics_and_nn_gradients()
+    test_paystub_text_parsing()
     print("ALL MATHEMATICAL VERIFICATION TESTS PASSED!")

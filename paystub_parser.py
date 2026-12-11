@@ -17,11 +17,36 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 OCR_SWIFT = PROJECT_ROOT / "tools" / "paystub_ocr.swift"
 OCR_BIN = PROJECT_ROOT / "tools" / "paystub_ocr"
 
-MONEY_RE = re.compile(r"\$?\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})|[0-9]+(?:\.[0-9]{2}))")
+MONEY_RE = re.compile(
+    r"(?:\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)"
+    r"|([0-9]{1,3}(?:,[0-9]{3})*\.[0-9]{2}|[0-9]+\.[0-9]{2}))"
+)
 DATE_RANGE_RE = re.compile(
     r"(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\s*(?:-|to|through|thru)\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
     re.IGNORECASE,
 )
+
+NET_PATTERNS = [
+    r"\bnet\s+pay\b",
+    r"\bnet\s+check\b",
+    r"\btake[\s-]?home\b",
+    r"\bdirect\s+deposit\b",
+    r"\bnet\s+distribution\b",
+    r"\bamount\s+paid\b",
+    r"\btotal\s+net\b",
+]
+GROSS_PATTERNS = [
+    r"\bgross\s+pay\b",
+    r"\btotal\s+gross\b",
+    r"\bgross\s+earnings\b",
+    r"\bcurrent\s+gross\b",
+]
+TABLE_HEADER_TOKENS = [
+    ("gross", re.compile(r"\b(?:gross\s+pay|total\s+gross|gross\s+earnings|gross)\b", re.I)),
+    ("taxes", re.compile(r"\b(?:total\s+taxes|taxes|tax)\b", re.I)),
+    ("deductions", re.compile(r"\b(?:deductions|pre-tax|post-tax)\b", re.I)),
+    ("net", re.compile(r"\b(?:net\s+pay|net\s+check|take[\s-]?home|net)\b", re.I)),
+]
 
 
 def load_env(env_path: Path | None = None) -> dict[str, str]:
@@ -43,7 +68,10 @@ def load_env(env_path: Path | None = None) -> dict[str, str]:
 
 def _ensure_ocr_binary() -> Path | None:
     if OCR_BIN.exists():
-        return OCR_BIN
+        if OCR_SWIFT.exists() and OCR_SWIFT.stat().st_mtime > OCR_BIN.stat().st_mtime:
+            pass
+        else:
+            return OCR_BIN
     if OCR_SWIFT.exists() and Path("/usr/bin/swiftc").exists():
         res = subprocess.run(
             ["/usr/bin/swiftc", "-O", str(OCR_SWIFT), "-o", str(OCR_BIN)],
@@ -53,13 +81,13 @@ def _ensure_ocr_binary() -> Path | None:
         )
         if res.returncode == 0 and OCR_BIN.exists():
             return OCR_BIN
-    return None
+    return OCR_BIN if OCR_BIN.exists() else None
 
 
-def _extract_text_via_macos_ocr(file_bytes: bytes, suffix: str) -> str:
+def _extract_text_via_macos_ocr(file_bytes: bytes, suffix: str) -> tuple[str, str]:
     ocr_bin = _ensure_ocr_binary()
     if not ocr_bin:
-        return ""
+        return "", "OCR helper unavailable"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
         tmp.write(file_bytes)
         tmp.flush()
@@ -70,8 +98,8 @@ def _extract_text_via_macos_ocr(file_bytes: bytes, suffix: str) -> str:
             timeout=25,
         )
         if res.returncode == 0:
-            return res.stdout.strip()
-    return ""
+            return res.stdout.strip(), res.stderr.strip()
+        return "", res.stderr.strip()
 
 
 def _parse_gemini_paystub(file_bytes: bytes, mime_type: str, api_key: str) -> dict[str, Any] | None:
@@ -125,26 +153,75 @@ def _parse_gemini_paystub(file_bytes: bytes, mime_type: str, api_key: str) -> di
         return None
 
 
+def _extract_amounts(line: str) -> list[float]:
+    # Normalize common OCR spacing artifacts inside currency strings (e.g. "$2, 430.50" -> "$2,430.50")
+    cleaned = re.sub(r"(?<=\d),\s+(?=\d{3}\b)", ",", line)
+    cleaned = re.sub(r"(?<=\d)\s*\.\s*(?=\d{2}\b)", ".", cleaned)
+    vals: list[float] = []
+    for m in MONEY_RE.finditer(cleaned):
+        raw = (m.group(1) or m.group(2) or "").replace(",", "")
+        try:
+            val = float(raw)
+        except ValueError:
+            continue
+        if 1.0 <= val <= 100000.0:
+            vals.append(val)
+    return vals
+
+
+def _extract_table_summary_row(lines: list[str]) -> tuple[float | None, float | None]:
+    """Handle horizontal summary tables like:
+    Gross Pay   Deductions   Taxes     Net Pay
+    $2,500.00   $150.00      $400.00   $1,950.00
+    """
+    for i in range(len(lines) - 1):
+        hdr = lines[i]
+        if _extract_amounts(hdr):
+            continue
+        cols: list[tuple[int, str]] = []
+        for role, pat in TABLE_HEADER_TOKENS:
+            m = pat.search(hdr)
+            if m:
+                cols.append((m.start(), role))
+        if len(cols) < 2:
+            continue
+        cols.sort(key=lambda x: x[0])
+        vals = _extract_amounts(lines[i + 1])
+        if len(vals) >= len(cols):
+            net_val = None
+            gross_val = None
+            for col_idx, (_, role) in enumerate(cols):
+                if role == "net" and net_val is None:
+                    net_val = vals[col_idx]
+                elif role == "gross" and gross_val is None:
+                    gross_val = vals[col_idx]
+            if net_val is not None or gross_val is not None:
+                return net_val, gross_val
+    return None, None
+
+
 def _parse_amount_from_window(lines: list[str], idx: int) -> float | None:
-    """Look on current line and next line for current-period dollar amount (avoiding YTD)."""
-    candidates: list[float] = []
-    window = [lines[idx]]
+    """Look on current line (or immediate next line if current has none) for current-period dollar amount."""
+    same_line_vals = _extract_amounts(lines[idx])
+    if same_line_vals:
+        return (
+            min(same_line_vals)
+            if len(same_line_vals) >= 2 and max(same_line_vals) > same_line_vals[0] * 1.8
+            else same_line_vals[0]
+        )
+
     if idx + 1 < len(lines):
-        window.append(lines[idx + 1])
-
-    for line in window:
-        # Ignore lines that explicitly say YTD unless no other match
-        for m in MONEY_RE.finditer(line):
-            val = float(m.group(1).replace(",", ""))
-            if 20.0 <= val <= 50000.0:
-                candidates.append(val)
-        if candidates:
-            break
-
-    if not candidates:
-        return None
-    # When current + YTD appear together on one row, current period is almost always the smaller figure
-    return min(candidates) if len(candidates) >= 2 and max(candidates) > candidates[0] * 1.8 else candidates[0]
+        # Do not grab a number from the next line if the next line belongs to another field label
+        next_ln = lines[idx + 1]
+        if not any(re.search(p, next_ln, re.I) for p in NET_PATTERNS + GROSS_PATTERNS):
+            next_vals = _extract_amounts(next_ln)
+            if next_vals:
+                return (
+                    min(next_vals)
+                    if len(next_vals) >= 2 and max(next_vals) > next_vals[0] * 1.8
+                    else next_vals[0]
+                )
+    return None
 
 
 def _detect_frequency(text: str) -> str | None:
@@ -158,7 +235,6 @@ def _detect_frequency(text: str) -> str | None:
     if re.search(r"\bmonthly\b", lower):
         return "monthly"
 
-    # Infer from pay period date range if present
     m = DATE_RANGE_RE.search(text)
     if m:
         for fmt in ("%m/%d/%Y", "%m-%d-%Y", "%m/%d/%y", "%m-%d-%y"):
@@ -188,33 +264,15 @@ def _redact_sensitive(line: str) -> str:
 def extract_paystub_fields(text: str) -> dict[str, Any]:
     """Extract net_pay, gross_pay, frequency, and employer from raw paystub OCR text."""
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
-    net_pay: float | None = None
-    gross_pay: float | None = None
-    employer: str | None = None
-
-    net_patterns = [
-        r"\bnet\s+pay\b",
-        r"\bnet\s+check\b",
-        r"\btake[\s-]?home\b",
-        r"\bdirect\s+deposit\b",
-        r"\bnet\s+distribution\b",
-        r"\bamount\s+paid\b",
-        r"\btotal\s+net\b",
-    ]
-    gross_patterns = [
-        r"\bgross\s+pay\b",
-        r"\btotal\s+gross\b",
-        r"\bgross\s+earnings\b",
-        r"\bcurrent\s+gross\b",
-    ]
+    net_pay, gross_pay = _extract_table_summary_row(lines)
 
     for i, ln in enumerate(lines):
-        if net_pay is None and any(re.search(pat, ln, re.I) for pat in net_patterns):
+        if net_pay is None and any(re.search(pat, ln, re.I) for pat in NET_PATTERNS):
             net_pay = _parse_amount_from_window(lines, i)
-        if gross_pay is None and any(re.search(pat, ln, re.I) for pat in gross_patterns):
+        if gross_pay is None and any(re.search(pat, ln, re.I) for pat in GROSS_PATTERNS):
             gross_pay = _parse_amount_from_window(lines, i)
 
-    # Pick likely employer name from top lines
+    employer: str | None = None
     skip_words = ("earnings", "statement", "paystub", "pay stub", "advice", "period", "check date", "ssn")
     for ln in lines[:6]:
         cleaned = _redact_sensitive(ln)
@@ -244,15 +302,13 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
     if not ext:
         ext = ".pdf" if "pdf" in mime_type.lower() else ".png"
 
-    # Prefer local macOS Vision + PDFKit OCR first (private, fast, zero external calls)
-    text = _extract_text_via_macos_ocr(file_bytes, ext)
+    text, ocr_err = _extract_text_via_macos_ocr(file_bytes, ext)
     if text:
         parsed = extract_paystub_fields(text)
         parsed["engine"] = "macos_vision_pdfkit"
         if parsed["net_pay"] is not None or not env.get("GEMINI_API_KEY"):
             return parsed
 
-    # Optional Gemini API fallback if configured in .env
     gemini_key = env.get("GEMINI_API_KEY", "").strip()
     if gemini_key:
         guess_mime = mime_type or ("application/pdf" if ext == ".pdf" else "image/jpeg")
@@ -260,7 +316,6 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
         if gem:
             return gem
 
-    # Pure-Python fallback for uncompressed PDF text streams
     if ext == ".pdf":
         ascii_text = file_bytes.decode("latin-1", errors="ignore")
         strings = re.findall(r"\(([^()]{2,120})\)", ascii_text)
@@ -277,4 +332,10 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
         "confidence": "low",
         "preview": [],
         "engine": "none",
+        "warning": (
+            "Image OCR was blocked by a restricted sandbox or could not read text. "
+            "Run python3 app.py directly in Terminal/VS Code or upload a text PDF."
+            if ocr_err
+            else ""
+        ),
     }
