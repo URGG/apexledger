@@ -1,13 +1,27 @@
 /**
- * Interactive SVG Chart Engine for ApexLedger:
- * - Rocket Money cashflow donut
- * - Rocket Money dual-curve debt burn-down with hover crosshair
- * - Robinhood-style ETF price chart & sparklines with hover crosshair
- * - 40-year Monte Carlo fan chart (10th-90th band) with hover crosshair
+ * Theme-aware Interactive SVG Chart Engine for ApexLedger
+ * Automatically adapts colors to Light / Dark theme tokens.
  */
 window.ApexCharts = (() => {
   const fmtUSD = (val) => "$" + Math.round(Number(val || 0)).toLocaleString("en-US");
-  const fmtUSDExact = (val) => "$" + Number(val || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtUSDExact = (val) =>
+    "$" + Number(val || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  function getThemeColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (name, fallback) => cs.getPropertyValue(name).trim() || fallback;
+    return {
+      grid: v("--grid-line", "rgba(15,23,42,0.08)"),
+      muted: v("--muted", "#64748b"),
+      pos: v("--pos", "#009e4f"),
+      brand: v("--brand", "#4f46e5"),
+      warn: v("--warn", "#d97706"),
+      neg: v("--neg", "#dc2626"),
+      band: v("--chart-band", "rgba(79,70,229,0.14)"),
+      surface: v("--surface", "#ffffff"),
+      track: v("--hairline", "rgba(15,23,42,0.08)"),
+    };
+  }
 
   function renderCashflowDonut(breakdown, totalIncome) {
     const svg = document.getElementById("cashflow-donut");
@@ -15,15 +29,16 @@ window.ApexCharts = (() => {
     const centerVal = document.getElementById("donut-center-val");
     if (!svg || !legendEl) return;
 
+    const c = getThemeColors();
     centerVal.textContent = fmtUSD(totalIncome);
 
     const segments = [
-      { key: "rent", label: "Housing / Rent", val: breakdown.rent || 0, color: "#60a5fa" },
-      { key: "bills", label: "Bills, Food & Transit", val: breakdown.bills_and_living || 0, color: "#818cf8" },
+      { key: "rent", label: "Housing / Rent", val: breakdown.rent || 0, color: "#4f46e5" },
+      { key: "bills", label: "Bills, Food & Transit", val: breakdown.bills_and_living || 0, color: "#0ea5e9" },
       { key: "min", label: "Debt Minimums", val: breakdown.debt_minimums || 0, color: "#f59e0b" },
       { key: "accel", label: "Extra Debt Payoff", val: breakdown.debt_accelerated || 0, color: "#ef4444" },
       { key: "inv", label: "Investing", val: breakdown.investing_now || 0, color: "#10b981" },
-      { key: "buf", label: "Cash Buffer", val: breakdown.remaining_buffer || 0, color: "#4b5563" },
+      { key: "buf", label: "Cash Buffer", val: breakdown.remaining_buffer || 0, color: "#94a3b8" },
     ].filter((s) => s.val > 0.5);
 
     const total = segments.reduce((acc, s) => acc + s.val, 0);
@@ -33,8 +48,8 @@ window.ApexCharts = (() => {
     const circ = 2 * Math.PI * r;
 
     if (total <= 0) {
-      svg.innerHTML = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#222731" stroke-width="18" />`;
-      legendEl.innerHTML = `<div class="muted small">Enter monthly income to see your cash-flow allocation donut.</div>`;
+      svg.innerHTML = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c.track}" stroke-width="18" />`;
+      legendEl.innerHTML = `<div class="muted small">Enter monthly income to see your cash-flow allocation.</div>`;
       return;
     }
 
@@ -42,13 +57,13 @@ window.ApexCharts = (() => {
     const rings = segments
       .map((seg) => {
         const dash = (seg.val / total) * circ;
-        const el = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${seg.color}" stroke-width="18" stroke-dasharray="${dash} ${circ - dash}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})" />`;
+        const el = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${seg.color}" stroke-width="18" stroke-dasharray="${Math.max(0, dash - 2)} ${circ}" stroke-dashoffset="${-offset}" transform="rotate(-90 ${cx} ${cy})" />`;
         offset += dash;
         return el;
       })
       .join("");
 
-    svg.innerHTML = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#1b2029" stroke-width="18" />${rings}`;
+    svg.innerHTML = `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${c.track}" stroke-width="18" />${rings}`;
 
     legendEl.innerHTML = segments
       .map((seg) => {
@@ -67,16 +82,17 @@ window.ApexCharts = (() => {
     const svg = document.getElementById("debt-burndown-chart");
     const readout = document.getElementById("debt-hover-readout");
     if (!svg) return;
+    const c = getThemeColors();
 
     if (!accelTimeline.length && !minTimeline.length) {
-      svg.innerHTML = `<text x="320" y="95" text-anchor="middle" font-size="12" fill="#6b7280">Debt-free — no active debt balances to plot.</text>`;
-      if (readout) readout.textContent = "No active debts";
+      svg.innerHTML = `<text x="320" y="95" text-anchor="middle" font-size="13" fill="${c.muted}">Debt-free — no active debt balances to plot.</text>`;
+      if (readout) readout.textContent = "Zero debt — 100% of leftover cash is ready to save or invest";
       return;
     }
 
     const W = 640;
     const H = 190;
-    const padL = 56;
+    const padL = 54;
     const padR = 14;
     const padT = 14;
     const padB = 24;
@@ -99,27 +115,27 @@ window.ApexCharts = (() => {
     for (let i = 0; i <= 3; i++) {
       const val = (maxBal * i) / 3;
       const y = yScale(val);
-      html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#222731" stroke-width="1" />`;
-      html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#6b7280">$${Math.round(val / 1000)}k</text>`;
+      html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${c.grid}" stroke-width="1" />`;
+      html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="${c.muted}">$${Math.round(val / 1000)}k</text>`;
     }
 
     [0, Math.round(maxMonth / 2), maxMonth].forEach((m) => {
-      html += `<text x="${xScale(m)}" y="${H - 5}" text-anchor="middle" font-size="10.5" fill="#6b7280">Mo ${m}</text>`;
+      html += `<text x="${xScale(m)}" y="${H - 5}" text-anchor="middle" font-size="11" fill="${c.muted}">Mo ${m}</text>`;
     });
 
     if (minTimeline.length) {
       const pts = minTimeline.map((p) => `${xScale(p.month)},${yScale(p.remaining_balance)}`).join(" ");
-      html += `<polyline fill="none" stroke="#ef4444" stroke-width="1.75" stroke-dasharray="4 4" points="${pts}" />`;
+      html += `<polyline fill="none" stroke="${c.neg}" stroke-width="1.8" stroke-dasharray="5 4" points="${pts}" />`;
     }
 
     if (accelTimeline.length) {
       const pts = accelTimeline.map((p) => `${xScale(p.month)},${yScale(p.remaining_balance)}`);
       const lastM = accelTimeline[accelTimeline.length - 1].month;
-      html += `<polygon fill="rgba(16, 185, 129, 0.14)" points="${pts.join(" ")} ${xScale(lastM)},${yScale(0)} ${xScale(0)},${yScale(0)}" />`;
-      html += `<polyline fill="none" stroke="#10b981" stroke-width="2.25" points="${pts.join(" ")}" />`;
+      html += `<polygon fill="${c.pos}" fill-opacity="0.12" points="${pts.join(" ")} ${xScale(lastM)},${yScale(0)} ${xScale(0)},${yScale(0)}" />`;
+      html += `<polyline fill="none" stroke="${c.pos}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" points="${pts.join(" ")}" />`;
     }
 
-    html += `<line id="debt-crosshair" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 2" style="display:none" />`;
+    html += `<line id="debt-crosshair" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="${c.muted}" stroke-width="1" stroke-dasharray="3 3" style="display:none" />`;
     svg.innerHTML = html;
 
     const lookupAt = (timeline, month) => {
@@ -132,9 +148,9 @@ window.ApexCharts = (() => {
       return month > timeline[timeline.length - 1].month ? 0 : best.remaining_balance;
     };
 
-    svg.onmousemove = (e) => {
+    const scrub = (clientX) => {
       const rect = svg.getBoundingClientRect();
-      const relX = ((e.clientX - rect.left) / rect.width) * W;
+      const relX = ((clientX - rect.left) / rect.width) * W;
       const frac = Math.min(1, Math.max(0, (relX - padL) / (W - padL - padR)));
       const m = Math.round(frac * maxMonth);
       const line = svg.querySelector("#debt-crosshair");
@@ -144,18 +160,24 @@ window.ApexCharts = (() => {
         line.style.display = "block";
       }
       if (readout) {
-        readout.textContent = `Month ${m}  •  Accelerated: ${fmtUSD(lookupAt(accelTimeline, m))}  vs.  Minimums: ${fmtUSD(lookupAt(minTimeline, m))}`;
+        readout.textContent = `Month ${m}  •  Fast-Track: ${fmtUSD(lookupAt(accelTimeline, m))}  vs.  Minimums: ${fmtUSD(lookupAt(minTimeline, m))}`;
       }
+    };
+
+    svg.onmousemove = (e) => scrub(e.clientX);
+    svg.ontouchmove = (e) => {
+      if (e.touches?.[0]) scrub(e.touches[0].clientX);
     };
     svg.onmouseleave = () => {
       const line = svg.querySelector("#debt-crosshair");
       if (line) line.style.display = "none";
-      if (readout) readout.textContent = "Hover curve to inspect monthly debt balance";
+      if (readout) readout.textContent = "Hover or drag across the chart to compare payoff dates";
     };
   }
 
   function renderSparkline(points, isUp) {
     if (!points || points.length < 2) return "";
+    const c = getThemeColors();
     const slice = points.slice(-52);
     const vals = slice.map((p) => p.adj);
     const minV = Math.min(...vals);
@@ -168,8 +190,8 @@ window.ApexCharts = (() => {
         return `${x.toFixed(1)},${y.toFixed(1)}`;
       })
       .join(" ");
-    const color = isUp ? "#10b981" : "#ef4444";
-    return `<svg class="sparkline" viewBox="0 0 68 24" width="68" height="24"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}" /></svg>`;
+    const color = isUp ? c.pos : c.neg;
+    return `<svg class="sparkline" viewBox="0 0 68 24" width="68" height="24"><polyline fill="none" stroke="${color}" stroke-width="1.8" stroke-linecap="round" points="${pts}" /></svg>`;
   }
 
   function renderRobinhoodPriceChart(asset, timeframe) {
@@ -181,6 +203,7 @@ window.ApexCharts = (() => {
     const statsEl = document.getElementById("rh-stats-strip");
     if (!svg || !asset) return;
 
+    const c = getThemeColors();
     const tfWeeks = { "1m": 5, "3m": 14, "6m": 27, "1y": 53, "5y": 261, "10y": 9999 };
     const count = tfWeeks[timeframe] || 53;
     const pts = (asset.points || []).slice(-count);
@@ -197,10 +220,8 @@ window.ApexCharts = (() => {
 
     const startPx = pts[0].adj;
     const endPx = pts[pts.length - 1].adj;
-    const diff = endPx - startPx;
-    const diffPct = (diff / startPx) * 100.0;
-    const isUp = diff >= 0;
-    const color = isUp ? "#10b981" : "#ef4444";
+    const isUp = endPx >= startPx;
+    const color = isUp ? c.pos : c.neg;
 
     const updateHeader = (pt, label) => {
       priceEl.textContent = fmtUSDExact(pt.price);
@@ -211,17 +232,14 @@ window.ApexCharts = (() => {
       changeEl.className = `rh-change num ${d >= 0 ? "text-pos" : "text-neg"}`;
     };
 
-    updateHeader(
-      { price: asset.latest_price, adj: endPx },
-      `${timeframe.toUpperCase()} Total Return`
-    );
+    updateHeader({ price: asset.latest_price, adj: endPx }, `${timeframe.toUpperCase()} Total Return`);
 
     const W = 640;
     const H = 220;
     const padL = 10;
     const padR = 10;
     const padT = 14;
-    const padB = 22;
+    const padB = 24;
 
     const vals = pts.map((p) => p.adj);
     const minV = Math.min(...vals) * 0.985;
@@ -230,24 +248,23 @@ window.ApexCharts = (() => {
 
     const xScale = (i) => padL + (i / (pts.length - 1)) * (W - padL - padR);
     const yScale = (v) => H - padB - ((v - minV) / span) * (H - padT - padB);
-
     const linePts = pts.map((p, i) => `${xScale(i).toFixed(1)},${yScale(p.adj).toFixed(1)}`);
     const baseY = H - padB;
 
     svg.innerHTML = `
       <defs>
         <linearGradient id="rhGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="${color}" stop-opacity="0.24" />
+          <stop offset="0%" stop-color="${color}" stop-opacity="0.22" />
           <stop offset="100%" stop-color="${color}" stop-opacity="0.0" />
         </linearGradient>
       </defs>
-      <line x1="${padL}" y1="${yScale(startPx)}" x2="${W - padR}" y2="${yScale(startPx)}" stroke="#303744" stroke-width="1" stroke-dasharray="3 3" />
+      <line x1="${padL}" y1="${yScale(startPx)}" x2="${W - padR}" y2="${yScale(startPx)}" stroke="${c.grid}" stroke-width="1.2" stroke-dasharray="4 4" />
       <polygon fill="url(#rhGrad)" points="${linePts.join(" ")} ${xScale(pts.length - 1)},${baseY} ${xScale(0)},${baseY}" />
-      <polyline fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" points="${linePts.join(" ")}" />
-      <line id="rh-crosshair" x1="0" y1="${padT}" x2="0" y2="${baseY}" stroke="#9ca3af" stroke-width="1" style="display:none" />
-      <circle id="rh-dot" cx="0" cy="0" r="4" fill="${color}" stroke="#0b0d10" stroke-width="2" style="display:none" />
-      <text x="${padL}" y="${H - 4}" font-size="10.5" fill="#6b7280">${pts[0].date}</text>
-      <text x="${W - padR}" y="${H - 4}" text-anchor="end" font-size="10.5" fill="#6b7280">${pts[pts.length - 1].date}</text>
+      <polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${linePts.join(" ")}" />
+      <line id="rh-crosshair" x1="0" y1="${padT}" x2="0" y2="${baseY}" stroke="${c.muted}" stroke-width="1" style="display:none" />
+      <circle id="rh-dot" cx="0" cy="0" r="4.5" fill="${color}" stroke="${c.surface}" stroke-width="2" style="display:none" />
+      <text x="${padL}" y="${H - 5}" font-size="11" fill="${c.muted}">${pts[0].date}</text>
+      <text x="${W - padR}" y="${H - 5}" text-anchor="end" font-size="11" fill="${c.muted}">${pts[pts.length - 1].date}</text>
     `;
 
     const scrub = (clientX) => {
@@ -284,11 +301,11 @@ window.ApexCharts = (() => {
 
     const m = asset.metrics || {};
     statsEl.innerHTML = `
-      <div><span class="muted small">10Y CAGR</span><strong>${m.cagr ?? "—"}%</strong></div>
-      <div><span class="muted small">Annual Vol</span><strong>${m.ann_vol ?? "—"}%</strong></div>
+      <div><span class="muted small">10Y Annual Avg</span><strong>${m.cagr ?? "—"}%</strong></div>
+      <div><span class="muted small">Swing Risk (Vol)</span><strong>${m.ann_vol ?? "—"}%</strong></div>
       <div><span class="muted small">Sharpe (4% rf)</span><strong>${m.sharpe ?? "—"}</strong></div>
-      <div><span class="muted small">Max Drawdown</span><strong class="text-neg">${m.max_drawdown ?? "—"}%</strong></div>
-      <div><span class="muted small">Expense Ratio</span><strong>${asset.expense || "—"}</strong></div>
+      <div><span class="muted small">Worst Drop</span><strong class="text-neg">${m.max_drawdown ?? "—"}%</strong></div>
+      <div><span class="muted small">Annual Fee</span><strong>${asset.expense || "—"}</strong></div>
     `;
   }
 
@@ -296,6 +313,7 @@ window.ApexCharts = (() => {
     const svg = document.getElementById("growth-chart");
     const readout = document.getElementById("wealth-hover-readout");
     if (!svg || !portfolios.length) return;
+    const c = getThemeColors();
 
     const W = 820;
     const H = 250;
@@ -313,40 +331,39 @@ window.ApexCharts = (() => {
 
     const xScale = (yr) => padL + (yr / totalYears) * (W - padL - padR);
     const yScale = (val) => H - padB - (val / maxVal) * (H - padT - padB);
-    const colors = ["#10b981", "#60a5fa", "#f59e0b"];
+    const colors = [c.pos, c.brand, c.warn];
 
     let html = "";
     for (let i = 0; i <= 4; i++) {
       const val = (maxVal * i) / 4;
       const y = yScale(val);
-      html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="#222731" stroke-width="1" />`;
+      html += `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${c.grid}" stroke-width="1" />`;
       const label = val >= 1000000 ? `$${(val / 1000000).toFixed(1)}M` : `$${Math.round(val / 1000)}k`;
-      html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="10.5" fill="#6b7280">${label}</text>`;
+      html += `<text x="${padL - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="${c.muted}">${label}</text>`;
     }
 
     [0, Math.round(totalYears / 4), Math.round(totalYears / 2), Math.round((3 * totalYears) / 4), totalYears].forEach((yr) => {
-      html += `<text x="${xScale(yr)}" y="${H - 6}" text-anchor="middle" font-size="10.5" fill="#6b7280">Yr ${yr}</text>`;
+      html += `<text x="${xScale(yr)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="${c.muted}">Yr ${yr}</text>`;
     });
 
-    // Shaded 10th-90th percentile confidence band for Classic 90/10
     if (bandPortfolio?.curve?.length) {
       const upper = bandPortfolio.curve.map((pt) => `${xScale(pt.year)},${yScale(pt.p90)}`);
       const lower = [...bandPortfolio.curve].reverse().map((pt) => `${xScale(pt.year)},${yScale(pt.p10)}`);
-      html += `<polygon fill="rgba(96, 165, 250, 0.14)" points="${upper.join(" ")} ${lower.join(" ")}" />`;
+      html += `<polygon fill="${c.band}" points="${upper.join(" ")} ${lower.join(" ")}" />`;
     }
 
     portfolios.forEach((p, idx) => {
       const points = p.curve.map((pt) => `${xScale(pt.year)},${yScale(pt.value)}`).join(" ");
-      html += `<polyline fill="none" stroke="${colors[idx]}" stroke-width="2.2" stroke-linejoin="round" points="${points}" />`;
+      html += `<polyline fill="none" stroke="${colors[idx]}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" points="${points}" />`;
     });
 
-    html += `<line id="wealth-crosshair" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="#9ca3af" stroke-width="1" stroke-dasharray="2 2" style="display:none" />`;
+    html += `<line id="wealth-crosshair" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="${c.muted}" stroke-width="1" stroke-dasharray="3 3" style="display:none" />`;
     svg.innerHTML = html;
 
     const checkpoints = portfolios[0].curve;
-    svg.onmousemove = (e) => {
+    const scrub = (clientX) => {
       const rect = svg.getBoundingClientRect();
-      const relX = ((e.clientX - rect.left) / rect.width) * W;
+      const relX = ((clientX - rect.left) / rect.width) * W;
       const frac = Math.min(1, Math.max(0, (relX - padL) / (W - padL - padR)));
       const idx = Math.round(frac * (checkpoints.length - 1));
       const yr = checkpoints[idx].year;
@@ -361,10 +378,15 @@ window.ApexCharts = (() => {
         readout.textContent = `Year ${yr} (Today's $)  •  All-Stock Med: ${fmtUSD(portfolios[0].curve[idx].value)}  |  90/10 Range: ${fmtUSD(p90_10.p10)} – ${fmtUSD(p90_10.value)} – ${fmtUSD(p90_10.p90)}`;
       }
     };
+
+    svg.onmousemove = (e) => scrub(e.clientX);
+    svg.ontouchmove = (e) => {
+      if (e.touches?.[0]) scrub(e.touches[0].clientX);
+    };
     svg.onmouseleave = () => {
       const line = svg.querySelector("#wealth-crosshair");
       if (line) line.style.display = "none";
-      if (readout) readout.textContent = "Hover chart to inspect median & 10th–90th range by year";
+      if (readout) readout.textContent = "Hover or drag across the chart to inspect wealth by year";
     };
   }
 

@@ -118,7 +118,7 @@ const HOW_TO_INVEST_STEPS = [
 
 const GLOSSARY_ITEMS = [
   { term: "Net Paystub (Take-Home)", cat: "Cash Flow", def: "The actual dollars deposited to your bank after taxes, insurance, and payroll deductions." },
-  { term: "Free Cash Flow (FCF)", cat: "Cash Flow", def: "Monthly Net Income minus living expenses and minimum debt payments." },
+  { term: "Monthly Leftover Cash", cat: "Cash Flow", def: "Monthly Net Income minus living expenses and minimum debt payments." },
   { term: "Emergency Fund (HYSA)", cat: "Cash Flow", def: "FDIC-insured high-yield cash cushion so unexpected bills don't land on a high-APR card." },
   { term: "APR (Annual Percentage Rate)", cat: "Debt & Credit", def: "Yearly borrowing cost. Clearing 22% APR debt yields a guaranteed 22% risk-free return." },
   { term: "Credit Utilization", cat: "Debt & Credit", def: "Card Balance ÷ Credit Limit. Under 30% protects your score; under 10% is optimal." },
@@ -128,14 +128,14 @@ const GLOSSARY_ITEMS = [
   { term: "Index Fund / ETF (VTI, VXUS, BND)", cat: "Investing", def: "Low-fee baskets owning thousands of US stocks, international stocks, or US bonds in one ticker." },
   { term: "Roth IRA & 401(k) Match", cat: "Investing", def: "2026 IRS caps: $24,500/yr 401(k) employee limit and $7,500/yr ($625/mo) Roth IRA limit under age 50." },
   { term: "Real $ (Inflation-Adjusted)", cat: "Simulation", def: "Future wealth translated into TODAY'S purchasing power (assuming 2.5%/yr inflation)." },
-  { term: "Walk-Forward Validation", cat: "Quant NN", def: "Testing an ML model strictly on unseen future dates after a purge gap—prevents backtest cheating." },
+  { term: "Walk-Forward Validation", cat: "Quant AI", def: "Testing an ML model strictly on unseen future dates after a purge gap—prevents backtest cheating." },
 ];
 
 const FREQ_OPTIONS = [
-  { value: "biweekly", label: "Bi-weekly", desc: "Every 2 weeks • 26/yr" },
-  { value: "semimonthly", label: "Semi-monthly", desc: "1st & 15th • 24/yr" },
-  { value: "weekly", label: "Weekly", desc: "Every week • 52/yr" },
-  { value: "monthly", label: "Monthly", desc: "Once a month • 12/yr" },
+  { value: "biweekly", label: "Every 2 Weeks", desc: "Bi-weekly • 26/yr" },
+  { value: "semimonthly", label: "1st & 15th", desc: "Semi-monthly • 24/yr" },
+  { value: "weekly", label: "Every Week", desc: "Weekly • 52/yr" },
+  { value: "monthly", label: "Once a Month", desc: "Monthly • 12/yr" },
 ];
 
 const DEBT_CAT_OPTIONS = [
@@ -147,12 +147,14 @@ const DEBT_CAT_OPTIONS = [
 ];
 
 const LOCAL_STORAGE_KEY = "apexledger_guest_state_v2";
+const THEME_KEY = "apexledger_theme_v1";
 
 let incomes = [];
 let debts = [];
 let checklistState = {};
 let latestPostDebtCapacity = 0;
 let latestExecutionPlan = null;
+let latestPlanResponse = null;
 let marketPayload = null;
 let selectedSymbol = "VTI";
 let selectedTimeframe = "1y";
@@ -166,6 +168,12 @@ let cloudSaveTimer = null;
 const fmtUSD = (val) => "$" + Math.round(Number(val || 0)).toLocaleString("en-US");
 const fmtUSDExact = (val) => "$" + Number(val || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+const fmtCompactUSD = (val) => {
+  const n = Number(val || 0);
+  if (n >= 1000000) return `$${(n / 1000000).toFixed(2)}M`;
+  return fmtUSD(n);
+};
+
 const fmtMonths = (m) => {
   if (!m || m <= 0) return "0 mo";
   if (m >= 600) return "50+ yrs";
@@ -175,6 +183,22 @@ const fmtMonths = (m) => {
   if (rem === 0) return `${yrs} yr`;
   return `${yrs} yr ${rem} mo`;
 };
+
+function applyTheme(theme) {
+  const t = theme === "dark" ? "dark" : "light";
+  document.documentElement.setAttribute("data-theme", t);
+  const icon = document.getElementById("theme-icon");
+  if (icon) icon.textContent = t === "dark" ? "☀" : "☾";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", t === "dark" ? "#0c0d11" : "#f5f6f8");
+  try {
+    localStorage.setItem(THEME_KEY, t);
+  } catch (_err) {
+    // Ignore
+  }
+  if (latestPlanResponse) renderResults(latestPlanResponse);
+  if (marketPayload) renderMarketsAndNN(marketPayload);
+}
 
 function closeAllDropdowns(except = null) {
   document.querySelectorAll(".custom-select").forEach((sel) => {
@@ -262,15 +286,15 @@ function renderIncomes() {
     row.className = "income-row";
     row.innerHTML = `
       <label>
-        Source / Person
+        Job / Person
         <input type="text" value="${inc.label}" data-idx="${idx}" data-field="label" />
       </label>
       <label>
-        Net Paystub ($)
+        Net Pay ($)
         <input type="number" value="${inc.paystub_net}" min="0" step="50" data-idx="${idx}" data-field="paystub_net" />
       </label>
       <div class="field-label">
-        <span>Frequency</span>
+        <span>Schedule</span>
         ${buildDropdownHTML(FREQ_OPTIONS, inc.frequency)}
       </div>
       <button type="button" class="btn-remove" data-remove-inc="${idx}" title="Remove income">✕</button>
@@ -308,7 +332,7 @@ function renderDebts() {
   container.innerHTML = "";
 
   if (!debts.length) {
-    container.innerHTML = `<div class="empty-state">No debts listed. Click <strong>+ Add Debt</strong> if you have credit cards, car loans, or student loans.</div>`;
+    container.innerHTML = `<div class="empty-state">No debts listed — click <strong>+ Add Debt</strong> to add cards or loans.</div>`;
     return;
   }
 
@@ -424,7 +448,7 @@ function collectPayload() {
       monthly_invest: Number(document.getElementById("inv_monthly").value || 0),
       years: Number(document.getElementById("inv_years").value || 40),
       roll_freed_debt: document.getElementById("roll_freed_debt").checked,
-      adjust_contrib_for_inflation: document.getElementById("adjust_contrib_inflation").checked,
+      adjust_contrib_for_inflation: document.getElementById("adjust_contrib_inflation")?.checked ?? true,
       inflation: 0.025,
       execution: {
         brokerage: document.getElementById("exec_brokerage").value,
@@ -456,7 +480,11 @@ function applyPlanState(state, skipSave = true) {
   document.getElementById("exp_groceries").value = state.expenses?.groceries ?? 0;
   document.getElementById("exp_transport").value = state.expenses?.transport ?? 0;
   document.getElementById("exp_other").value = state.expenses?.other ?? 0;
-  document.getElementById("extra_debt_pct").value = state.extra_debt_pct ?? 85;
+
+  const pct = state.extra_debt_pct ?? 85;
+  document.getElementById("extra_debt_pct").value = pct;
+  document.getElementById("extra-debt-pct-label").textContent = `${pct}%`;
+
   document.getElementById("ef_current").value = state.emergency_fund_current ?? state.ef_current ?? 0;
   document.getElementById("ef_target").value = state.emergency_fund_target ?? state.ef_target ?? 1500;
 
@@ -470,7 +498,8 @@ function applyPlanState(state, skipSave = true) {
   document.getElementById("exec_monthly_mirror").value = monthlyVal;
   document.getElementById("inv_years").value = inv.years ?? 40;
   document.getElementById("roll_freed_debt").checked = inv.roll_freed_debt ?? true;
-  document.getElementById("adjust_contrib_inflation").checked = inv.adjust_contrib_for_inflation ?? true;
+  const adjEl = document.getElementById("adjust_contrib_inflation");
+  if (adjEl) adjEl.checked = inv.adjust_contrib_for_inflation ?? true;
 
   const exec = inv.execution || {};
   setStaticDropdownValue("exec-broker-select", exec.brokerage || "fidelity");
@@ -493,9 +522,7 @@ function applyPlanState(state, skipSave = true) {
 function loadPreset(presetKey) {
   const p = PRESETS[presetKey];
   if (!p) return;
-  document.querySelectorAll(".preset-btn").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.dataset.preset === presetKey);
-  });
+  setStaticDropdownValue("preset-select", presetKey);
   applyPlanState(p, false);
 }
 
@@ -570,6 +597,7 @@ function renderExecutionAndRebalancer(exec, reb) {
 }
 
 function renderResults(data) {
+  latestPlanResponse = data;
   const cf = data.cashflow;
   const dp = data.debt_plan;
   const cr = data.credit;
@@ -578,45 +606,49 @@ function renderResults(data) {
 
   latestPostDebtCapacity = cf.post_debt_invest_capacity;
 
-  // Top KPI Ticker
-  document.getElementById("kpi-income").textContent = fmtUSD(cf.monthly_income);
-  document.getElementById("kpi-outflow").textContent = fmtUSD(cf.monthly_expenses + cf.total_min_payments);
-
+  // Hero Cards
   const freeEl = document.getElementById("kpi-free");
-  freeEl.textContent = fmtUSD(cf.free_cash_flow);
-  freeEl.className = `ticker-val num ${cf.free_cash_flow > 0 ? "text-pos" : "text-neg"}`;
+  freeEl.textContent = `${fmtUSD(cf.free_cash_flow)}/mo`;
+  freeEl.className = `hero-num num ${cf.free_cash_flow > 0 ? "text-pos" : "text-neg"}`;
+  document.getElementById("kpi-cashflow-sub").textContent =
+    `Income ${fmtUSD(cf.monthly_income)} − Bills & Min ${fmtUSD(cf.monthly_expenses + cf.total_min_payments)}`;
 
-  const utilEl = document.getElementById("kpi-util");
+  const utilBadge = document.getElementById("kpi-util-badge");
   if (cr.utilization_pct === null) {
-    utilEl.textContent = "N/A";
-    utilEl.className = "ticker-val num";
+    utilBadge.textContent = "Util: N/A";
+    utilBadge.className = "hero-badge num";
   } else {
-    utilEl.textContent = `${cr.utilization_pct}%`;
-    utilEl.className = `ticker-val num ${
+    utilBadge.textContent = `Card Util: ${cr.utilization_pct}%`;
+    utilBadge.className = `hero-badge num ${
       cr.utilization_pct <= 10 ? "text-pos" : cr.utilization_pct <= 30 ? "text-warn" : "text-neg"
     }`;
   }
 
   document.getElementById("kpi-debt-months").textContent = dp.months > 0 ? fmtMonths(dp.months) : "Debt-Free";
   document.getElementById("kpi-interest-saved").textContent =
-    dp.interest_saved > 0 ? `Saves ${fmtUSD(dp.interest_saved)}` : "";
+    dp.interest_saved > 0 ? `Saves ${fmtUSD(dp.interest_saved)} vs. minimums` : "Zero active debt";
 
-  document.getElementById("needs-pct-tag").textContent = `${g.needs_pct}% of income`;
+  const classicPort = inv.portfolios[1] || inv.portfolios[0];
+  document.getElementById("kpi-wealth-hero").textContent = classicPort ? fmtCompactUSD(classicPort.p50_real) : "$0";
+  document.getElementById("kpi-wealth-sub").textContent =
+    inv.switch_month > 0 && inv.phase2_monthly > inv.phase1_monthly
+      ? `${inv.years}Y Classic 90/10 • ${fmtUSD(inv.phase1_monthly)} → ${fmtUSD(inv.phase2_monthly)}/mo`
+      : `${inv.years}Y Classic 90/10 • ${fmtUSD(inv.phase1_monthly)}/mo in today's $`;
+
+  document.getElementById("needs-pct-tag").textContent = `${g.needs_pct}% of pay`;
 
   const phaseBanner = document.getElementById("phase-banner");
   if (inv.switch_month > 0 && inv.phase2_monthly > inv.phase1_monthly) {
-    phaseBanner.textContent = `Phase 1 (Mos 1–${inv.switch_month}): ${fmtUSD(inv.phase1_monthly)}/mo → Phase 2 (After Debt): ${fmtUSD(inv.phase2_monthly)}/mo`;
+    phaseBanner.textContent = `Now (Mos 1–${inv.switch_month}): ${fmtUSD(inv.phase1_monthly)}/mo → After Debt: ${fmtUSD(inv.phase2_monthly)}/mo`;
   } else {
-    phaseBanner.textContent = `Steady Monthly Investment: ${fmtUSD(inv.phase1_monthly)}/mo for ${inv.years} yrs`;
+    phaseBanner.textContent = `Steady Plan: ${fmtUSD(inv.phase1_monthly)}/mo for ${inv.years} yrs`;
   }
 
-  // Rocket Money Donut + Debt Burn-Down Chart
   window.ApexCharts.renderCashflowDonut(cf.breakdown || {}, cf.monthly_income);
   document.getElementById("legend-strat-name").textContent =
     document.getElementById("strategy").value === "snowball" ? "Snowball" : "Avalanche";
   window.ApexCharts.renderDebtBurndown(dp.timeline || [], dp.min_only_timeline || []);
 
-  // Action Plan & Credit Playbook
   renderAdviceCards("action-steps-list", g.action_steps, "priority");
   renderAdviceCards("credit-tips-list", g.credit_tips, "tag");
 
@@ -625,7 +657,7 @@ function renderResults(data) {
     utilBox.innerHTML = `<div class="util-header"><span>Credit Card Utilization</span><span class="muted">Add a Credit Card with a limit in Step 3 to measure utilization</span></div>`;
   } else {
     const pct = Math.min(100, Math.max(0, cr.utilization_pct));
-    const fillColor = pct <= 10 ? "#10b981" : pct <= 30 ? "#f59e0b" : "#ef4444";
+    const fillColor = pct <= 10 ? "var(--pos)" : pct <= 30 ? "var(--warn)" : "var(--neg)";
     utilBox.innerHTML = `
       <div class="util-header">
         <span>Credit Card Utilization (${fmtUSD(cr.total_card_balance)} / ${fmtUSD(cr.total_credit_limit)} limit)</span>
@@ -635,14 +667,13 @@ function renderResults(data) {
     `;
   }
 
-  // Debt Schedule
   document.getElementById("fast-track-time").textContent = dp.months > 0 ? fmtMonths(dp.months) : "Debt-Free";
   document.getElementById("min-only-time").textContent = dp.min_only_months > 0 ? fmtMonths(dp.min_only_months) : "—";
   document.getElementById("interest-saved-box").textContent = fmtUSD(dp.interest_saved);
 
   const orderEl = document.getElementById("payoff-order");
   if (!dp.payoff_order.length) {
-    orderEl.innerHTML = `<div class="empty-state">No active debts — your full free cash flow is available for cash reserves and long-term compounding.</div>`;
+    orderEl.innerHTML = `<div class="empty-state">No active debts — your full leftover cash can go straight into reserves and investing.</div>`;
   } else {
     orderEl.innerHTML = dp.payoff_order
       .map((item, idx) => {
@@ -654,7 +685,7 @@ function renderResults(data) {
               <span class="pill ${isHigh ? "pill-high" : "pill-low"}">${item.apr}% APR</span>
             </div>
             <div>
-              <strong>Cleared in ${fmtMonths(item.payoff_month)}</strong>
+              <strong>Paid off in ${fmtMonths(item.payoff_month)}</strong>
               <span class="muted small">(${fmtUSD(item.interest_paid)} int)</span>
             </div>
           </div>
@@ -663,13 +694,11 @@ function renderResults(data) {
       .join("");
   }
 
-  // Execution & Rebalancer
   renderExecutionAndRebalancer(data.execution, data.rebalance);
 
-  // 40Y Wealth Fan Chart + Table (100% consistent)
-  document.getElementById("total-contributed-tag").textContent = `Total Put In (Real $): ${fmtUSD(inv.total_contributed)}`;
+  document.getElementById("total-contributed-tag").textContent = `Total Contributed (Real $): ${fmtUSD(inv.total_contributed)}`;
   document.getElementById("projection-sub").textContent =
-    `${inv.years}-year horizon • 800 Monte Carlo paths • Chart matches table to the exact dollar`;
+    `${inv.years}-year outlook • 800 simulated market futures • Chart matches table to the exact dollar`;
 
   const tbody = document.getElementById("portfolio-table-body");
   tbody.innerHTML = inv.portfolios
@@ -702,14 +731,13 @@ function renderMarketsAndNN(payload) {
     return;
   }
 
-  statusEl.textContent = `${payload.source} • Fetched ${payload.fetched_at || "recently"} (${payload.status})`;
+  statusEl.textContent = `${payload.source} • Updated ${payload.fetched_at || "recently"}`;
 
   const nnBySym = {};
   (nn.rankings || []).forEach((r) => {
     nnBySym[r.symbol] = r;
   });
 
-  // Watchlist
   const watchEl = document.getElementById("watchlist-container");
   watchEl.innerHTML = Object.values(assets)
     .map((a) => {
@@ -721,7 +749,7 @@ function renderMarketsAndNN(payload) {
         <button type="button" class="watch-card ${a.symbol === selectedSymbol ? "is-selected" : ""}" data-symbol="${a.symbol}">
           <div>
             <span class="watch-sym">${a.symbol}</span>
-            <span class="watch-role">${a.role}${nnInfo ? ` • NN ${nnInfo.nn_score}` : ""}</span>
+            <span class="watch-role">${a.role}${nnInfo ? ` • AI ${nnInfo.nn_score}` : ""}</span>
           </div>
           ${window.ApexCharts.renderSparkline(a.points, isUp)}
           <div class="watch-price-col num">
@@ -744,11 +772,10 @@ function renderMarketsAndNN(payload) {
     window.ApexCharts.renderRobinhoodPriceChart(assets[selectedSymbol], selectedTimeframe);
   }
 
-  // NN Walk-Forward Section
   if (nn.available && nn.validation) {
     const v = nn.validation;
-    document.getElementById("nn-arch-sub").textContent = `${nn.architecture} • Target: ${nn.target}`;
-    document.getElementById("nn-oos-badge").textContent = `OOS Hit Rate: ${v.oos_directional_accuracy_pct}%`;
+    document.getElementById("nn-arch-sub").textContent = `Walk-forward MLP neural network (${nn.architecture})`;
+    document.getElementById("nn-oos-badge").textContent = `Out-of-Sample Hit Rate: ${v.oos_directional_accuracy_pct}%`;
 
     document.getElementById("nn-val-strip").innerHTML = `
       <div><span class="muted small">Train Samples</span><strong>${v.train_samples.toLocaleString()} (thru ${v.train_end_date})</strong></div>
@@ -775,14 +802,13 @@ function renderMarketsAndNN(payload) {
     document.getElementById("nn-methodology-note").textContent = nn.methodology_note;
   }
 
-  // 10Y Real Backtests
   const btBody = document.getElementById("backtest-table-body");
   if (btBody) {
     btBody.innerHTML = (payload.portfolio_backtests || [])
       .map(
         (b) => `
         <tr>
-          <td><strong>${b.name}</strong><br /><span class="muted small">${b.years_tested}Y rebalanced history</span></td>
+          <td><strong>${b.name}</strong><br /><span class="muted small">${b.years_tested}Y real history</span></td>
           <td><strong class="text-pos">${fmtUSD(b.growth_of_10k)}</strong></td>
           <td>${b.cagr}%</td>
           <td>${b.ann_vol}%</td>
@@ -797,7 +823,7 @@ function renderMarketsAndNN(payload) {
 
 async function fetchMarketData(force = false) {
   const statusEl = document.getElementById("market-status-text");
-  if (force && statusEl) statusEl.textContent = "Fetching live Yahoo Finance quotes & retraining NN...";
+  if (force && statusEl) statusEl.textContent = "Fetching live Yahoo Finance quotes & updating model...";
   try {
     const res = await fetch(`/api/market${force ? "?refresh=1" : ""}`);
     if (!res.ok) return;
@@ -808,30 +834,30 @@ async function fetchMarketData(force = false) {
   }
 }
 
-function setSyncBadge(text, synced = false) {
-  const badge = document.getElementById("sync-status-badge");
-  if (!badge) return;
-  badge.textContent = text;
-  badge.classList.toggle("is-synced", synced);
+function setSyncState(label, synced = false) {
+  const textEl = document.getElementById("auth-btn-text");
+  const dotEl = document.getElementById("sync-dot");
+  if (textEl) textEl.textContent = label;
+  if (dotEl) dotEl.classList.toggle("is-synced", synced);
 }
 
 function scheduleCloudOrLocalSave(payload) {
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(payload));
   } catch (_err) {
-    // Ignore storage quota errors
+    // Ignore
   }
 
   if (!window.ApexCloud?.getUser()) return;
 
-  setSyncBadge("Saving...", false);
+  setSyncState("Saving...", false);
   clearTimeout(cloudSaveTimer);
   cloudSaveTimer = setTimeout(async () => {
     try {
       await window.ApexCloud.saveUserPlan(payload);
-      setSyncBadge("Synced ✓", true);
+      setSyncState("Synced", true);
     } catch (_err) {
-      setSyncBadge("Sync retry", false);
+      setSyncState("Retry Sync", false);
     }
   }, 900);
 }
@@ -974,7 +1000,12 @@ function initTooltips() {
   });
 }
 
-// Navigation & UI Event Wiring
+// Event Listeners
+document.getElementById("theme-toggle-btn").addEventListener("click", () => {
+  const cur = document.documentElement.getAttribute("data-theme") || "light";
+  applyTheme(cur === "light" ? "dark" : "light");
+});
+
 document.getElementById("main-nav").addEventListener("click", (e) => {
   const btn = e.target.closest(".nav-pill");
   if (!btn) return;
@@ -988,8 +1019,8 @@ document.querySelectorAll("[data-jump-view]").forEach((btn) => {
 document.getElementById("step-tabs").addEventListener("click", (e) => {
   const btn = e.target.closest(".step-tab");
   if (!btn) return;
-  document.querySelector("#view-cashflow aside.panel-col").classList.remove("show-all-steps");
-  document.getElementById("toggle-all-steps").textContent = "Expand All";
+  document.querySelector("#view-cashflow .col-stack").classList.remove("show-all-steps");
+  document.getElementById("toggle-all-steps").textContent = "Show All";
   setActiveStep(btn.dataset.step);
 });
 
@@ -998,23 +1029,21 @@ document.querySelectorAll("[data-goto-step]").forEach((btn) => {
 });
 
 document.getElementById("toggle-all-steps").addEventListener("click", (e) => {
-  const rail = document.querySelector("#view-cashflow aside.panel-col");
+  const rail = document.querySelector("#view-cashflow .col-stack");
   const isAll = rail.classList.toggle("show-all-steps");
-  e.target.textContent = isAll ? "Guided View" : "Expand All";
+  e.target.textContent = isAll ? "Step View" : "Show All";
 });
 
 document.getElementById("advice-tabs").addEventListener("click", (e) => {
-  const btn = e.target.closest(".view-tab");
+  const btn = e.target.closest(".seg-btn");
   if (!btn) return;
   const tab = btn.dataset.adviceTab;
-  document.querySelectorAll("#advice-tabs .view-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+  document.querySelectorAll("#advice-tabs .seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
   document.querySelectorAll("#view-cashflow .advice-pane").forEach((p) => p.classList.toggle("is-active", p.id === `pane-${tab}`));
 });
 
-document.getElementById("preset-pills").addEventListener("click", (e) => {
-  const btn = e.target.closest(".preset-btn");
-  if (!btn) return;
-  loadPreset(btn.dataset.preset);
+document.getElementById("extra_debt_pct").addEventListener("input", (e) => {
+  document.getElementById("extra-debt-pct-label").textContent = `${e.target.value}%`;
 });
 
 document.getElementById("add-income-btn").addEventListener("click", () => {
@@ -1036,7 +1065,6 @@ document.getElementById("use-post-debt-btn").addEventListener("click", () => {
   runPlan();
 });
 
-// Keep Monthly Now & Execution Monthly Mirror in sync
 document.getElementById("inv_monthly").addEventListener("input", (e) => {
   document.getElementById("exec_monthly_mirror").value = e.target.value;
 });
@@ -1058,6 +1086,7 @@ document.querySelectorAll("#view-cashflow input, #view-execute input").forEach((
   el.addEventListener("change", scheduleUpdate);
 });
 
+wireCustomSelect(document.getElementById("preset-select"), (val) => loadPreset(val));
 wireCustomSelect(document.getElementById("credit-tier-select"), scheduleUpdate);
 wireCustomSelect(document.getElementById("strategy-select"), scheduleUpdate);
 wireCustomSelect(document.getElementById("scan-freq-select"), () => {});
@@ -1090,7 +1119,7 @@ document.getElementById("copy-ticket-btn").addEventListener("click", async () =>
     const btn = document.getElementById("copy-ticket-btn");
     btn.textContent = "Copied ✓";
     setTimeout(() => {
-      btn.textContent = "Copy Buy Ticket";
+      btn.textContent = "Copy Order List";
     }, 1800);
   } catch (_err) {
     // Clipboard blocked
@@ -1098,10 +1127,10 @@ document.getElementById("copy-ticket-btn").addEventListener("click", async () =>
 });
 
 document.getElementById("learn-filter-tabs")?.addEventListener("click", (e) => {
-  const btn = e.target.closest(".learn-pill");
+  const btn = e.target.closest(".seg-btn");
   if (!btn) return;
   currentLearnView = btn.dataset.learnView;
-  document.querySelectorAll(".learn-pill").forEach((b) => b.classList.toggle("is-active", b === btn));
+  document.querySelectorAll("#learn-filter-tabs .seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
   renderLearnContent();
 });
 
@@ -1143,14 +1172,14 @@ async function handlePaystubFile(file) {
     const confTag = document.getElementById("scan-confidence-tag");
     confTag.textContent =
       parsed.net_pay != null
-        ? `Detected Paystub (${parsed.confidence || "medium"} confidence)`
-        : "Could not detect Net Pay — enter manually below";
+        ? `Paystub Detected (${parsed.confidence || "medium"} confidence)`
+        : "Could not read Net Pay — enter manually below";
     document.getElementById("scan-engine-tag").textContent = parsed.engine || "";
 
     statusEl.hidden = true;
     previewEl.hidden = false;
   } catch (_err) {
-    statusEl.textContent = "Unable to scan file. Please upload a clearer PDF/image or enter Net Pay manually.";
+    statusEl.textContent = "Unable to read file. Try a clearer PDF/photo or enter Net Pay manually.";
   }
 }
 
@@ -1211,29 +1240,26 @@ document.getElementById("dismiss-scan-btn").addEventListener("click", () => {
 function updateAuthUI(user) {
   const loggedOutView = document.getElementById("auth-logged-out-view");
   const loggedInView = document.getElementById("auth-logged-in-view");
-  const openBtn = document.getElementById("open-auth-btn");
   const vaultRow = document.getElementById("vault-option-row");
 
   if (user) {
     loggedOutView.hidden = true;
     loggedInView.hidden = false;
     document.getElementById("auth-user-email").textContent = user.email || "Signed-in User";
-    openBtn.textContent = "Account ✓";
     vaultRow.style.display = "flex";
-    setSyncBadge("Synced ✓", true);
+    setSyncState("Synced", true);
   } else {
     loggedOutView.hidden = false;
     loggedInView.hidden = true;
-    openBtn.textContent = "Sign In / Save";
     vaultRow.style.display = "none";
-    setSyncBadge("Local Mode", false);
+    setSyncState("Save Plan", false);
   }
 }
 
 async function syncFromCloudOrSeed() {
   if (!window.ApexCloud?.getUser()) return;
   try {
-    setSyncBadge("Loading...", false);
+    setSyncState("Loading...", false);
     const cloud = await window.ApexCloud.loadUserPlan();
     if (cloud) {
       applyPlanState(
@@ -1254,9 +1280,9 @@ async function syncFromCloudOrSeed() {
     } else {
       await window.ApexCloud.saveUserPlan(collectPayload());
     }
-    setSyncBadge("Synced ✓", true);
+    setSyncState("Synced", true);
   } catch (_err) {
-    setSyncBadge("Sync error", false);
+    setSyncState("Retry Sync", false);
   }
 }
 
@@ -1272,10 +1298,10 @@ document.getElementById("auth-modal-backdrop").addEventListener("click", (e) => 
 });
 
 document.getElementById("auth-mode-tabs").addEventListener("click", (e) => {
-  const btn = e.target.closest(".view-tab");
+  const btn = e.target.closest(".seg-btn");
   if (!btn) return;
   authMode = btn.dataset.authMode;
-  document.querySelectorAll("#auth-mode-tabs .view-tab").forEach((b) => b.classList.toggle("is-active", b === btn));
+  document.querySelectorAll("#auth-mode-tabs .seg-btn").forEach((b) => b.classList.toggle("is-active", b === btn));
   const pwWrap = document.getElementById("auth-password-wrap");
   const pwInput = document.getElementById("auth-password");
   const submitBtn = document.getElementById("auth-submit-btn");
@@ -1314,7 +1340,7 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
         await syncFromCloudOrSeed();
       } else {
         msgEl.className = "auth-msg is-success";
-        msgEl.textContent = "Account created! Check your email inbox to confirm, then sign in.";
+        msgEl.textContent = "Account created! Check your email inbox to confirm your address, then sign in.";
       }
     } else {
       const data = await window.ApexCloud.signInPassword(email, password);
@@ -1331,12 +1357,12 @@ document.getElementById("auth-form").addEventListener("submit", async (e) => {
 });
 
 document.getElementById("force-sync-btn").addEventListener("click", async () => {
-  setSyncBadge("Saving...", false);
+  setSyncState("Saving...", false);
   try {
     await window.ApexCloud.saveUserPlan(collectPayload());
-    setSyncBadge("Synced ✓", true);
+    setSyncState("Synced", true);
   } catch (_err) {
-    setSyncBadge("Sync error", false);
+    setSyncState("Retry Sync", false);
   }
 });
 
@@ -1348,6 +1374,14 @@ document.getElementById("sign-out-btn").addEventListener("click", async () => {
 
 // Boot
 (async function bootApp() {
+  let savedTheme = "light";
+  try {
+    savedTheme = localStorage.getItem(THEME_KEY) || "light";
+  } catch (_err) {
+    savedTheme = "light";
+  }
+  applyTheme(savedTheme);
+
   initTooltips();
   renderLearnContent();
 

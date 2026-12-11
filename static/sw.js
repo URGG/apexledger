@@ -1,4 +1,4 @@
-const CACHE_NAME = "apexledger-shell-v2";
+const CACHE_NAME = "apexledger-shell-v4";
 const SHELL_ASSETS = ["/", "/styles.css", "/charts.js", "/supabase_sync.js", "/app.js", "/manifest.webmanifest", "/icon.svg"];
 
 self.addEventListener("install", (event) => {
