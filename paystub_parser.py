@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from datetime import datetime
@@ -67,6 +69,8 @@ def load_env(env_path: Path | None = None) -> dict[str, str]:
 
 
 def _ensure_ocr_binary() -> Path | None:
+    if sys.platform != "darwin":
+        return None
     if OCR_BIN.exists():
         if OCR_SWIFT.exists() and OCR_SWIFT.stat().st_mtime > OCR_BIN.stat().st_mtime:
             pass
@@ -317,6 +321,20 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
             return gem
 
     if ext == ".pdf":
+        try:
+            from pypdf import PdfReader  # type: ignore
+
+            reader = PdfReader(io.BytesIO(file_bytes))
+            pages = [(p.extract_text() or "").strip() for p in reader.pages[:4]]
+            pdf_text = "\n".join(p for p in pages if p)
+            if pdf_text:
+                parsed = extract_paystub_fields(pdf_text)
+                parsed["engine"] = "pypdf"
+                if parsed["net_pay"] is not None:
+                    return parsed
+        except Exception:
+            pass
+
         ascii_text = file_bytes.decode("latin-1", errors="ignore")
         strings = re.findall(r"\(([^()]{2,120})\)", ascii_text)
         if strings:
@@ -333,8 +351,8 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
         "preview": [],
         "engine": "none",
         "warning": (
-            "Image OCR was blocked by a restricted sandbox or could not read text. "
-            "Run python3 app.py directly in Terminal/VS Code or upload a text PDF."
+            "Image OCR requires macOS Vision locally or GEMINI_API_KEY in cloud env; "
+            "text PDFs work out of the box."
             if ocr_err
             else ""
         ),

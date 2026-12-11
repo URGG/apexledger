@@ -28,6 +28,14 @@ A beginner-friendly, dark-mode personal finance terminal and mobile-first Progre
    ```
 4. Open `http://127.0.0.1:8765` in your browser.
 
+## Deploy with Render (Python API) + Vercel (Frontend & PWA)
+1. **Render Backend (`render.yaml`):**
+   - In Render Dashboard, choose **New → Blueprint** and connect `URGG/apexledger`.
+   - Set environment variables: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and optionally `GEMINI_API_KEY` (for cloud image OCR on Linux).
+2. **Vercel Frontend (`vercel.json`):**
+   - Import `URGG/apexledger` in Vercel (`Output Directory: static` is already configured).
+   - If your Render URL differs from `https://apexledger-api.onrender.com`, update the `destination` in `vercel.json`.
+
 ## CLI Portfolio Simulator Only
 ```bash
 python3 retirement_simulator.py --initial 2000 --monthly 400 --years 40
