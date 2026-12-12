@@ -1,10 +1,15 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "outputDirectory": "static",
+  "functions": {
+    "api/**/*.py": {
+      "excludeFiles": "{tests/**,static/**,tools/**,cache/**,supabase/**}"
+    }
+  },
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://apexledger-api.onrender.com/api/:path*"
+      "destination": "/api/index?__route=:path*"
     }
   ]
 }

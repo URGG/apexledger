@@ -12,6 +12,7 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent
 CACHE_DIR = PROJECT_ROOT / "cache"
 CACHE_FILE = CACHE_DIR / "market_cache.json"
+TMP_CACHE_FILE = Path("/tmp/apexledger_market_cache.json")
 CACHE_TTL_SECONDS = 900  # 15 minutes
 
 TRACKED_ASSETS: dict[str, dict[str, str]] = {
@@ -181,17 +182,34 @@ def compute_portfolio_backtests(assets: dict[str, dict[str, Any]]) -> list[dict[
 
 
 def _read_cache() -> dict[str, Any] | None:
-    if not CACHE_FILE.exists():
-        return None
-    try:
-        return json.loads(CACHE_FILE.read_text(encoding="utf-8"))
-    except Exception:
-        return None
+    best: dict[str, Any] | None = None
+    best_epoch = -1.0
+    for candidate in (TMP_CACHE_FILE, CACHE_FILE):
+        if not candidate.exists():
+            continue
+        try:
+            data = json.loads(candidate.read_text(encoding="utf-8"))
+            epoch = float(data.get("fetched_epoch", 0))
+            if best is None or epoch > best_epoch:
+                best = data
+                best_epoch = epoch
+        except Exception:
+            continue
+    return best
 
 
 def _write_cache(payload: dict[str, Any]) -> None:
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    CACHE_FILE.write_text(json.dumps(payload), encoding="utf-8")
+    serialized = json.dumps(payload)
+    try:
+        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        CACHE_FILE.write_text(serialized, encoding="utf-8")
+        return
+    except OSError:
+        pass
+    try:
+        TMP_CACHE_FILE.write_text(serialized, encoding="utf-8")
+    except OSError:
+        pass
 
 
 def get_market_data(force_refresh: bool = False) -> dict[str, Any]:
