@@ -197,16 +197,22 @@ def build_portfolio_projections(
             for yr in checkpoints:
                 by_year_real[yr].append(path_real[yr])
 
-        nominal_finals.sort()
         curve: list[dict[str, float]] = []
         for yr in checkpoints:
             vals = sorted(by_year_real[yr])
+            infl_factor = (1.0 + inflation_rate) ** yr
+            p10_real = percentile(vals, 10)
+            p50_real = percentile(vals, 50)
+            p90_real = percentile(vals, 90)
             curve.append(
                 {
                     "year": yr,
-                    "p10": round(percentile(vals, 10), 0),
-                    "value": round(percentile(vals, 50), 0),
-                    "p90": round(percentile(vals, 90), 0),
+                    "p10": round(p10_real, 0),
+                    "value": round(p50_real, 0),
+                    "p90": round(p90_real, 0),
+                    "p10_nominal": round(p10_real * infl_factor, 0),
+                    "value_nominal": round(p50_real * infl_factor, 0),
+                    "p90_nominal": round(p90_real * infl_factor, 0),
                 }
             )
 
@@ -218,7 +224,9 @@ def build_portfolio_projections(
                 "p10_real": final_pt["p10"],
                 "p50_real": final_pt["value"],
                 "p90_real": final_pt["p90"],
-                "p50_nominal": round(percentile(nominal_finals, 50), 0),
+                "p10_nominal": final_pt["p10_nominal"],
+                "p50_nominal": final_pt["value_nominal"],
+                "p90_nominal": final_pt["p90_nominal"],
                 "curve": curve,
             }
         )
@@ -422,14 +430,23 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
         adjust_contrib_for_inflation=adjust_contrib_for_inflation,
     )
 
-    # Total real dollars contributed in today's purchasing power
+    # Track contributions in both today's purchasing power and future nominal dollars
     if adjust_contrib_for_inflation:
         total_contributed = (
             initial_invest
             + phase1_monthly * switch_month
             + phase2_monthly * max(0, years * 12 - switch_month)
         )
+        total_contributed_nominal = initial_invest + sum(
+            (phase1_monthly if m <= switch_month else phase2_monthly) * ((1.0 + inflation) ** (m / 12.0))
+            for m in range(1, years * 12 + 1)
+        )
     else:
+        total_contributed_nominal = (
+            initial_invest
+            + phase1_monthly * switch_month
+            + phase2_monthly * max(0, years * 12 - switch_month)
+        )
         total_contributed = initial_invest + sum(
             (phase1_monthly if m <= switch_month else phase2_monthly) / ((1.0 + inflation) ** (m / 12.0))
             for m in range(1, years * 12 + 1)
@@ -470,6 +487,8 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
             "years": years,
             "adjust_contrib_for_inflation": adjust_contrib_for_inflation,
             "total_contributed": round(total_contributed, 0),
+            "total_contributed_nominal": round(total_contributed_nominal, 0),
+            "inflation_rate": inflation,
             "portfolios": portfolios,
         },
     }
@@ -752,6 +771,14 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
     args = parser.parse_args()
     server = ThreadingHTTPServer((args.host, args.port), PlannerHandler)
+
+    def _warm_market_cache() -> None:
+        try:
+            get_market_and_nn(force_refresh=False)
+        except Exception as exc:
+            print(f"[ApexLedger warmup warning] {type(exc).__name__}: {exc}", file=sys.stderr)
+
+    threading.Thread(target=_warm_market_cache, daemon=True).start()
     print(f"ApexLedger Planner running at http://{args.host}:{args.port}")
     server.serve_forever()
 

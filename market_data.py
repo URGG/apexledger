@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import math
 import os
@@ -41,7 +42,7 @@ def _fetch_yahoo_chart(symbol: str, range_str: str = "10y", interval: str = "1wk
     """Fetch adjusted-close historical time series from Yahoo Finance."""
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range={range_str}&interval={interval}"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (ApexLedger)"})
-    with urllib.request.urlopen(req, timeout=12) as resp:
+    with urllib.request.urlopen(req, timeout=7) as resp:
         raw = json.loads(resp.read().decode("utf-8"))
 
     result = raw["chart"]["result"][0]
@@ -276,15 +277,23 @@ def get_market_data(force_refresh: bool = False) -> dict[str, Any]:
                 "errors": ["Upstream market fetch temporarily cooling down."],
             }
 
-    assets: dict[str, Any] = {}
-    errors: list[str] = []
-    for sym in TRACKED_ASSETS:
+    def _fetch_one(sym: str) -> tuple[str, dict[str, Any] | None, str | None]:
         try:
             item = _fetch_yahoo_chart(sym, range_str="10y", interval="1wk")
             item["metrics"] = compute_series_metrics(item["points"])
-            assets[sym] = item
+            return sym, item, None
         except Exception as exc:
-            errors.append(f"{sym}: {exc}")
+            return sym, None, f"{sym}: {exc}"
+
+    fetched: dict[str, dict[str, Any]] = {}
+    errors: list[str] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        for sym, item, err in pool.map(_fetch_one, TRACKED_ASSETS):
+            if item is not None:
+                fetched[sym] = item
+            elif err:
+                errors.append(err)
+    assets: dict[str, Any] = {sym: fetched[sym] for sym in TRACKED_ASSETS if sym in fetched}
 
     with _CACHE_LOCK:
         if len(assets) >= 3:

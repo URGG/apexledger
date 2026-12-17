@@ -889,33 +889,46 @@ function renderResults(data) {
 
   renderExecutionAndRebalancer(data.execution, data.rebalance);
 
-  document.getElementById("total-contributed-tag").textContent = `Total Contributed (Real $): ${fmtUSD(inv.total_contributed)}`;
+  const isNominal = wealthDollarsMode === "nominal";
+  const contribVal = isNominal ? (inv.total_contributed_nominal ?? inv.total_contributed) : inv.total_contributed;
+  const headingEl = document.getElementById("projection-heading");
+  if (headingEl) {
+    headingEl.textContent = `${inv.years}-Year Wealth Projection (${isNominal ? "Future Nominal" : "Today's"} Dollars)`;
+  }
+  document.getElementById("total-contributed-tag").textContent =
+    `Total Contributed (${isNominal ? "Future $" : "Real $"}): ${fmtUSD(contribVal)}`;
   document.getElementById("projection-sub").textContent =
-    `${inv.years}-year outlook • 800 simulated market futures • Chart matches table to the exact dollar`;
+    `${inv.years}-year outlook • 800 simulated market futures • Chart matches table in ${isNominal ? "future nominal" : "today's"} dollars`;
+  const readoutEl = document.getElementById("wealth-hover-readout");
+  if (readoutEl) {
+    readoutEl.textContent = `Hover or drag across the chart to inspect wealth (${isNominal ? "Future $" : "Today's $"})`;
+  }
 
   const tbody = document.getElementById("portfolio-table-body");
   tbody.innerHTML = inv.portfolios
     .map((p) => {
       const isActive = p.name === chosenMixName;
-      const medianDisplay =
-        wealthDollarsMode === "nominal"
-          ? `${escapeHtml(fmtUSD(p.p50_nominal))} <span class="muted small" style="display:block;">Future nominal $</span>`
-          : `${escapeHtml(fmtUSD(p.p50_real))} <span class="muted small" style="display:block;">Future $: ${escapeHtml(fmtUSD(p.p50_nominal))}</span>`;
+      const p10Val = isNominal ? (p.p10_nominal ?? p.p10_real) : p.p10_real;
+      const p50Val = isNominal ? p.p50_nominal : p.p50_real;
+      const p90Val = isNominal ? (p.p90_nominal ?? p.p90_real) : p.p90_real;
+      const medianSub = isNominal
+        ? `Today's $: ${escapeHtml(fmtUSD(p.p50_real))}`
+        : `Future $: ${escapeHtml(fmtUSD(p.p50_nominal))}`;
       return `
         <tr class="${isActive ? "row-selected" : ""}">
           <td>
             <strong>${escapeHtml(p.name)}${isActive ? " ★" : ""}</strong><br />
             <span class="muted small">${escapeHtml(PORTFOLIO_PLAIN_INFO[p.name] || p.allocation)}</span>
           </td>
-          <td>${escapeHtml(fmtUSD(p.p10_real))}</td>
-          <td><strong class="text-pos">${medianDisplay}</strong></td>
-          <td>${escapeHtml(fmtUSD(p.p90_real))}</td>
+          <td>${escapeHtml(fmtUSD(p10Val))}</td>
+          <td><strong class="text-pos">${escapeHtml(fmtUSD(p50Val))} <span class="muted small" style="display:block;">${medianSub}</span></strong></td>
+          <td>${escapeHtml(fmtUSD(p90Val))}</td>
         </tr>
       `;
     })
     .join("");
 
-  window.ApexCharts.renderWealthFanChart(inv.portfolios, inv.years, chosenMixName);
+  window.ApexCharts.renderWealthFanChart(inv.portfolios, inv.years, chosenMixName, wealthDollarsMode);
 }
 
 function renderMarketsAndNN(payload) {

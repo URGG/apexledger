@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import random
+from operator import mul
 from typing import Any
 
 from market_data import CORE_ETF_SYMBOLS
@@ -127,46 +128,54 @@ class PurePythonMLP:
     ) -> tuple[float, list[list[list[float]]], list[list[float]]]:
         """Compute exact MSE + 0.5*l2*||W||^2 loss and parameter gradients over batch."""
         n = len(xs)
-        grad_w = [[[0.0 for _ in row] for row in w] for w in self.weights]
-        grad_b = [[0.0 for _ in b] for b in self.biases]
+        weights, biases = self.weights, self.biases
+        num_l = len(weights)
+        grad_w = [[[0.0] * len(row) for row in w] for w in weights]
+        grad_b = [[0.0] * len(b) for b in biases]
         mse_sum = 0.0
-        last_idx = len(self.weights) - 1
+        two_over_n = 2.0 / n
+        out_dims = [len(w) for w in weights]
+        cols_T = [list(zip(*w_l)) for w_l in weights]
+        tanh = math.tanh
 
         for x, y in zip(xs, ys):
-            pred, acts, _ = self.forward_with_cache(x)
-            err = pred - y
+            acts = [x]
+            prev_a = x
+            for l_idx in range(num_l):
+                w_l, b_l = weights[l_idx], biases[l_idx]
+                if l_idx < num_l - 1:
+                    next_a = [tanh(sum(map(mul, w_l[o], prev_a)) + b_l[o]) for o in range(out_dims[l_idx])]
+                else:
+                    next_a = [sum(map(mul, w_l[o], prev_a)) + b_l[o] for o in range(out_dims[l_idx])]
+                acts.append(next_a)
+                prev_a = next_a
+
+            err = prev_a[0] - y
             mse_sum += err * err
+            delta = [two_over_n * err]
 
-            # dL/dz for linear output: 2 * err / n
-            delta = [(2.0 * err) / n]
-
-            for l_idx in range(last_idx, -1, -1):
+            for l_idx in range(num_l - 1, -1, -1):
                 prev_a = acts[l_idx]
-                w_l = self.weights[l_idx]
-                for o in range(len(w_l)):
-                    grad_b[l_idx][o] += delta[o]
-                    for i in range(len(prev_a)):
-                        grad_w[l_idx][o][i] += delta[o] * prev_a[i]
-
+                gw_l, gb_l = grad_w[l_idx], grad_b[l_idx]
+                for o, d_o in enumerate(delta):
+                    gb_l[o] += d_o
+                    gw_row = gw_l[o]
+                    for i, ai in enumerate(prev_a):
+                        gw_row[i] += d_o * ai
                 if l_idx > 0:
-                    prev_act_vals = acts[l_idx]
-                    next_delta = []
-                    for i in range(len(prev_act_vals)):
-                        back = sum(w_l[o][i] * delta[o] for o in range(len(w_l)))
-                        # d/dz tanh(z) = 1 - tanh(z)^2 = 1 - a^2
-                        next_delta.append(back * (1.0 - prev_act_vals[i] ** 2))
-                    delta = next_delta
+                    c_l = cols_T[l_idx]
+                    delta = [sum(map(mul, c_l[i], delta)) * (1.0 - ai * ai) for i, ai in enumerate(prev_a)]
 
         reg_loss = 0.0
-        for l_idx, w_l in enumerate(self.weights):
-            for o in range(len(w_l)):
-                for i in range(len(w_l[o])):
-                    w_val = w_l[o][i]
+        for l_idx, w_l in enumerate(weights):
+            gw_l = grad_w[l_idx]
+            for o, row in enumerate(w_l):
+                gw_row = gw_l[o]
+                for i, w_val in enumerate(row):
                     reg_loss += 0.5 * l2_reg * (w_val * w_val)
-                    grad_w[l_idx][o][i] += l2_reg * w_val
+                    gw_row[i] += l2_reg * w_val
 
-        total_loss = (mse_sum / n) + reg_loss
-        return total_loss, grad_w, grad_b
+        return (mse_sum / n) + reg_loss, grad_w, grad_b
 
     def fit(
         self,
@@ -295,7 +304,7 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
     train_x = _apply_scaler(train_x_raw, means, stds)
 
     val_model = PurePythonMLP(in_dim=8, h1=12, h2=6, seed=42)
-    val_model.fit(train_x, train_y, epochs=70, lr=0.02, l2_reg=3e-3)
+    val_model.fit(train_x, train_y, epochs=50, lr=0.025, l2_reg=3e-3)
 
     # Evaluate strictly out-of-sample on unseen final 30% of dates
     test_x = _apply_scaler([r["x"] for r in test_rows], means, stds)
@@ -333,7 +342,7 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
     all_x = _apply_scaler(all_x_raw, full_means, full_stds)
 
     final_model = PurePythonMLP(in_dim=8, h1=12, h2=6, seed=42)
-    final_model.fit(all_x, all_y, epochs=80, lr=0.02, l2_reg=3e-3)
+    final_model.fit(all_x, all_y, epochs=55, lr=0.025, l2_reg=3e-3)
 
     rankings: list[dict[str, Any]] = []
     for sym in available:

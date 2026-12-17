@@ -235,6 +235,11 @@ def test_phase2_anti_double_counting_and_nn_guards() -> None:
         }
     )
     assert plan["investing"]["phase2_monthly"] <= plan["cashflow"]["post_debt_invest_capacity"] + 1.0, plan
+    assert plan["investing"]["total_contributed_nominal"] >= plan["investing"]["total_contributed"], plan
+    for pf in plan["investing"]["portfolios"]:
+        assert pf["p10_nominal"] <= pf["p50_nominal"] <= pf["p90_nominal"], pf
+        assert pf["curve"][-1]["value_nominal"] == pf["p50_nominal"], pf
+        assert pf["curve"][-1]["p90_nominal"] == pf["p90_nominal"], pf
 
     # Lagged zero/NaN feature vector returns None safely
     bad_prices = [100.0] * 50 + [0.0, 100.0, 100.0]

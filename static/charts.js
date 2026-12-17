@@ -359,10 +359,12 @@ window.ApexCharts = (() => {
     `;
   }
 
-  function renderWealthFanChart(portfolios, totalYears, selectedMixName = "Classic 20s (90/10)") {
+  function renderWealthFanChart(portfolios, totalYears, selectedMixName = "Classic 20s (90/10)", dollarsMode = "real") {
     const svg = document.getElementById("growth-chart");
     const readout = document.getElementById("wealth-hover-readout");
     if (!svg || !portfolios.length) return;
+    const isNominal = dollarsMode === "nominal";
+    const pick = (pt, key) => (isNominal && pt[`${key}_nominal`] != null ? pt[`${key}_nominal`] : pt[key]);
     const c = getThemeColors();
     const { W, H } = syncSvgDimensions(svg, 820, 250);
 
@@ -375,8 +377,8 @@ window.ApexCharts = (() => {
       portfolios.find((p) => p.name === selectedMixName) || portfolios[1] || portfolios[0];
     const maxVal = Math.max(
       10000,
-      ...portfolios.flatMap((p) => p.curve.map((pt) => pt.value)),
-      ...(bandPortfolio?.curve.map((pt) => pt.p90 || pt.value) || [])
+      ...portfolios.flatMap((p) => p.curve.map((pt) => pick(pt, "value"))),
+      ...(bandPortfolio?.curve.map((pt) => pick(pt, "p90") || pick(pt, "value")) || [])
     );
 
     const xScale = (yr) => padL + (yr / totalYears) * (W - padL - padR);
@@ -400,14 +402,14 @@ window.ApexCharts = (() => {
     });
 
     if (bandPortfolio?.curve?.length) {
-      const upper = bandPortfolio.curve.map((pt) => `${xScale(pt.year).toFixed(1)},${yScale(pt.p90).toFixed(1)}`);
-      const lower = [...bandPortfolio.curve].reverse().map((pt) => `${xScale(pt.year).toFixed(1)},${yScale(pt.p10).toFixed(1)}`);
+      const upper = bandPortfolio.curve.map((pt) => `${xScale(pt.year).toFixed(1)},${yScale(pick(pt, "p90")).toFixed(1)}`);
+      const lower = [...bandPortfolio.curve].reverse().map((pt) => `${xScale(pt.year).toFixed(1)},${yScale(pick(pt, "p10")).toFixed(1)}`);
       html += `<polygon fill="${c.band}" points="${upper.join(" ")} ${lower.join(" ")}" />`;
     }
 
     portfolios.forEach((p, idx) => {
       const isFocus = p.name === bandPortfolio.name;
-      const points = p.curve.map((pt) => `${xScale(pt.year).toFixed(1)},${yScale(pt.value).toFixed(1)}`).join(" ");
+      const points = p.curve.map((pt) => `${xScale(pt.year).toFixed(1)},${yScale(pick(pt, "value")).toFixed(1)}`).join(" ");
       html += `<polyline fill="none" stroke="${colors[idx]}" stroke-width="${isFocus ? 3 : 2}" stroke-opacity="${isFocus ? 1 : 0.8}" stroke-linejoin="round" stroke-linecap="round" points="${points}" />`;
     });
 
@@ -415,6 +417,7 @@ window.ApexCharts = (() => {
     svg.innerHTML = html;
 
     const checkpoints = bandPortfolio.curve;
+    const modeTag = isNominal ? "Future $" : "Today's $";
     const scrub = (clientX) => {
       const rect = svg.getBoundingClientRect();
       if (!rect.width || W <= padL + padR) return;
@@ -439,13 +442,13 @@ window.ApexCharts = (() => {
       }
       if (readout) {
         const bandPt = bandPortfolio.curve[idx];
-        readout.textContent = `Year ${yr} (Today's $)  •  ${bandPortfolio.name}: ${fmtUSD(bandPt.value)} (10th–90th: ${fmtUSD(bandPt.p10)} – ${fmtUSD(bandPt.p90)})`;
+        readout.textContent = `Year ${yr} (${modeTag})  •  ${bandPortfolio.name}: ${fmtUSD(pick(bandPt, "value"))} (10th–90th: ${fmtUSD(pick(bandPt, "p10"))} – ${fmtUSD(pick(bandPt, "p90"))})`;
       }
     };
 
     const reset = () => {
       svg.querySelector("#wealth-crosshair")?.style.setProperty("display", "none");
-      if (readout) readout.textContent = "Hover or drag across the chart to inspect wealth by year";
+      if (readout) readout.textContent = `Hover or drag across the chart to inspect wealth (${modeTag})`;
     };
 
     bindPointerScrub(svg, scrub, reset);
