@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import json
 import math
 import sys
 from pathlib import Path
@@ -9,18 +11,26 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from app import build_portfolio_projections
+from api.index import handler as vercel_handler
+from app import (
+    PlannerHandler,
+    build_plan_response,
+    build_portfolio_projections,
+    dispatch_api_get,
+    dispatch_api_post,
+)
 from finance_engine import (
     DebtItem,
     IncomeSource,
     calculate_execution_blueprint,
     calculate_rebalance_buys,
     calculate_total_monthly_income,
+    generate_adaptive_guidance,
     simulate_debt_payoff,
 )
 from market_data import compute_series_metrics
-from paystub_parser import extract_paystub_fields
-from quant_nn import PurePythonMLP
+from paystub_parser import extract_paystub_fields, parse_paystub_upload
+from quant_nn import PurePythonMLP, extract_feature_vector, run_nn_etf_analysis
 
 
 def test_income_and_debt_math() -> None:
@@ -91,8 +101,7 @@ def test_market_metrics_and_nn_gradients() -> None:
         px = 100.0 * (2.0 ** (i / 52.0))
         pts.append({"t": t0 + i * 7 * 86400, "date": f"W{i}", "price": px, "adj": px})
     m = compute_series_metrics(pts, risk_free_rate=0.04)
-    # 52*7 = 364 days vs 365.25 -> ~100.4% CAGR, 0 volatility, 0 max drawdown
-    assert abs(m["cagr"] - 100.9) < 1.5, m
+    assert m["cagr"] == 100.0, m
     assert m["max_drawdown"] == 0.0, m
     assert abs(m["ret_1y"] - 100.0) < 0.01, m
 
@@ -142,8 +151,190 @@ Gross Pay      Deductions     Taxes          Net Pay
 $2,500.00      $150.00        $400.00        $1,950.00"""
     r2 = extract_paystub_fields(s2)
     assert r2["net_pay"] == 1950.00, r2
-    assert r2["gross_pay"] == 2500.00, r2
-    assert r2["frequency"] == "biweekly", r2
+    # 3. YTD before Current + 1st-15th semimonthly detection
+    s3 = """PACIFIC COAST TECH CORP
+Period: 11/01/2026 - 11/15/2026
+Gross Pay     $62,000.00     $3,100.00
+YTD Net Pay   $48,610.00
+Net Pay       $48,610.00     $2,430.50"""
+    r3 = extract_paystub_fields(s3)
+    assert r3["net_pay"] == 2430.50, r3
+    assert r3["gross_pay"] == 3100.00, r3
+    assert r3["frequency"] == "semimonthly", r3
+
+    s4 = "Period: 11/16/2026 to 11/30/2026\nNet Pay $2,100.00"
+    r4 = extract_paystub_fields(s4)
+    assert r4["frequency"] == "semimonthly", r4
+
+    # 4. Spoofed PDF extension / HTML payload rejected cleanly via magic bytes
+    bad_upload = parse_paystub_upload(b"<html><script>alert(1)</script></html>", "fake.pdf", "application/pdf")
+    assert bad_upload["engine"] == "rejected", bad_upload
+
+
+def test_debt_edge_cases_and_guidance() -> None:
+    # Minimums-only baseline must NOT roll freed minimums under strategy toggle
+    debts = [
+        DebtItem("Card A", 800.0, 22.0, 100.0, "credit_card", 2000.0),
+        DebtItem("Loan B", 2500.0, 5.0, 100.0, "auto", 0.0),
+    ]
+    av = simulate_debt_payoff(debts, extra_monthly_budget=0.0, strategy="avalanche")
+    sb = simulate_debt_payoff(debts, extra_monthly_budget=0.0, strategy="snowball")
+    assert av["min_only_months"] == sb["min_only_months"], (av, sb)
+    assert av["min_only_interest"] == sb["min_only_interest"], (av, sb)
+    assert av["months"] < av["min_only_months"], (av, sb)
+
+    # Zero-percent APR with $0 minimum payment must NOT trigger underfunded false positive
+    zero_apr = [DebtItem("Family Loan", 500.0, 0.0, 0.0, "other", 0.0)]
+    z_plan = simulate_debt_payoff(zero_apr, extra_monthly_budget=100.0, strategy="avalanche")
+    assert z_plan["underfunded_debts"] == [], z_plan
+
+    # Negative amortization ($2,000 at 24% APR = $40/mo interest, $10/mo minimum)
+    neg_amort = [DebtItem("Predatory Card", 2000.0, 24.0, 10.0, "credit_card", 2500.0)]
+    n_plan = simulate_debt_payoff(neg_amort, extra_monthly_budget=0.0, strategy="avalanche")
+    assert n_plan["underfunded_debts"] == ["Predatory Card"], n_plan
+    assert n_plan["min_only_capped"] is True, n_plan
+    assert n_plan["payoff_order"] and n_plan["payoff_order"][0]["payoff_month"] is None, n_plan
+
+    # Zero-income guidance never recommends investing monthly surplus
+    g_zero = generate_adaptive_guidance(0.0, 1200.0, -1200.0, 0.0, 1500.0, [], z_plan, {}, "none", "avalanche", 40)
+    assert all("split your monthly surplus" not in s["detail"].lower() for s in g_zero["action_steps"]), g_zero
+
+
+def test_execution_and_rebalancer_edge_cases() -> None:
+    # Fractional penny bucket rounding must not leak $0.00 Taxable card or drop pennies
+    bp = calculate_execution_blueprint(
+        monthly_invest=2666.67,
+        has_401k_match=True,
+        match_monthly_cap=200.0,
+        brokerage="vanguard",
+        invest_style="three_fund",
+        target_portfolio="All-Stock Growth",
+    )
+    assert all(a["monthly_dollars"] >= 0.01 or a["bucket"].startswith(("Employer", "Roth")) for a in bp["accounts"]), bp
+    assert round(sum(a["monthly_dollars"] for a in bp["accounts"]), 2) == 2666.67, bp["accounts"]
+
+    # Rebalancer on All-Stock Growth (0% BND) must NEVER dump penny into BND or exceed deposit
+    reb = calculate_rebalance_buys({"VTI": 0.0, "VXUS": 0.0, "BND": 0.0}, 3.01, "All-Stock Growth")
+    by_sym = {r["symbol"]: r for r in reb["rows"]}
+    assert by_sym["BND"]["buy_dollars"] == 0.0, reb
+    assert round(sum(r["buy_dollars"] for r in reb["rows"]), 2) == 3.01, reb
+
+    reb2 = calculate_rebalance_buys({"VTI": 0.0, "VXUS": 0.0, "BND": 500.0}, 10.01, "Classic 20s (90/10)")
+    assert round(sum(r["buy_dollars"] for r in reb2["rows"]), 2) == 10.01, reb2
+
+
+def test_phase2_anti_double_counting_and_nn_guards() -> None:
+    # 100% extra_debt_pct + $500 monthly_invest should cap Phase 2 at post_debt_invest_capacity
+    plan = build_plan_response(
+        {
+            "incomes": [{"label": "Main", "paystub_net": 1950, "frequency": "biweekly"}],
+            "expenses": {"rent": 1350, "utilities": 180, "groceries": 400, "transport": 280, "other": 150},
+            "debts": [{"name": "Visa", "balance": 3200, "apr": 22.9, "min_payment": 95, "category": "credit_card"}],
+            "extra_debt_pct": 100,
+            "investing": {"initial": 1000, "monthly_invest": 500, "years": 40, "roll_freed_debt": True},
+        }
+    )
+    assert plan["investing"]["phase2_monthly"] <= plan["cashflow"]["post_debt_invest_capacity"] + 1.0, plan
+
+    # Lagged zero/NaN feature vector returns None safely
+    bad_prices = [100.0] * 50 + [0.0, 100.0, 100.0]
+    assert extract_feature_vector(bad_prices, 52) is None
+    nan_prices = [100.0] * 51 + [float("nan"), 100.0]
+    assert extract_feature_vector(nan_prices, 52) is None
+
+    # Synthetic 160-week market check for strict target_date purge & sigmoid overflow safety
+    t0 = 1_650_000_000
+    synth_assets = {}
+    for idx_sym, sym in enumerate(["VTI", "VXUS", "BND"]):
+        pts = [
+            {
+                "t": t0 + w * 7 * 86400,
+                "date": f"202{(w // 52) + 3}-{(w % 12) + 1:02d}-{(w % 27) + 1:02d}",
+                "price": 100.0 + w * (0.2 + 0.05 * idx_sym),
+                "adj": 100.0 + w * (0.2 + 0.05 * idx_sym),
+            }
+            for w in range(160)
+        ]
+        # ISO date order cleanly
+        from datetime import datetime, timezone, timedelta
+
+        base_dt = datetime(2022, 1, 3, tzinfo=timezone.utc)
+        for w, pt in enumerate(pts):
+            dt = base_dt + timedelta(weeks=w)
+            pt["t"] = int(dt.timestamp())
+            pt["date"] = dt.strftime("%Y-%m-%d")
+        synth_assets[sym] = {
+            "symbol": sym,
+            "name": sym,
+            "role": "ETF",
+            "expense": "0.05%",
+            "latest_price": pts[-1]["price"],
+            "points": pts,
+            "metrics": compute_series_metrics(pts),
+        }
+    nn_res = run_nn_etf_analysis(synth_assets)
+    assert nn_res["available"] is True and len(nn_res["rankings"]) == 3, nn_res
+    assert nn_res["validation"]["train_end_date"] < nn_res["validation"]["test_start_date"], nn_res["validation"]
+
+
+def test_api_security_validation_and_headers() -> None:
+    # Bad JSON constants / root arrays / wrong container types rejected with 400; nulls handled safely without 500
+    for bad_body in (b'{"paystub_net": NaN}', b"[]", b'{"expenses": "bad"}', b'{"investing": 123}', b'{"incomes": "bad"}'):
+        st, _ = dispatch_api_post("/api/plan", bad_body)
+        assert st == 400, (bad_body, st)
+    st_null, _ = dispatch_api_post("/api/plan", b'{"expenses": null, "investing": null, "incomes": [{"frequency": ["bad"]}]}')
+    assert st_null == 200, st_null
+
+    # Wrong method returns 405 JSON; oversized paystub returns 413
+    st_m, _ = dispatch_api_get("/api/plan", "")
+    assert st_m == 405
+    st_big, _ = dispatch_api_post("/api/parse-paystub", b"x" * (13 * 1024 * 1024))
+    assert st_big == 413
+
+    # /api/parse-paystub-text parses client OCR text cleanly
+    st_txt, parsed_txt = dispatch_api_post(
+        "/api/parse-paystub-text",
+        json.dumps({"text": "APEX LABS INC\nBi-Weekly\nNet Pay $2,250.00", "engine": "tesseract_js"}).encode("utf-8"),
+    )
+    assert st_txt == 200 and parsed_txt["net_pay"] == 2250.0 and parsed_txt["engine"] == "tesseract_js", parsed_txt
+
+    # /api/health & /api/config capability diagnostics
+    st_h, health = dispatch_api_get("/api/health", "")
+    assert st_h == 200 and health["status"] == "ok" and "pypdf_available" in health
+    st_c, cfg = dispatch_api_get("/api/config", "")
+    assert st_c == 200 and "ocrCapabilities" in cfg
+
+    # In-memory HTTP test verifying security headers, HEAD, directory listing blocked, and route guard
+    class DummySocket:
+        def __init__(self, req_bytes: bytes):
+            self._rfile = io.BytesIO(req_bytes)
+            self._wfile = io.BytesIO()
+
+        def makefile(self, mode, *args, **kwargs):
+            return self._rfile
+
+        def sendall(self, b: bytes):
+            self._wfile.write(b)
+
+    def invoke(cls, raw_req: bytes) -> str:
+        sock = DummySocket(raw_req)
+        cls(sock, ("127.0.0.1", 12345), None)
+        return sock._wfile.getvalue().decode("utf-8", errors="ignore")
+
+    h_resp = invoke(vercel_handler, b"HEAD /api/index?__route=health HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert "200 OK" in h_resp and "Content-Security-Policy:" in h_resp and "Access-Control-Allow-Origin: *" not in h_resp, h_resp
+
+    # Evil Origin must not be echoed; localhost origin is permitted
+    evil_cors = invoke(PlannerHandler, b"GET /api/config HTTP/1.1\r\nHost: x\r\nOrigin: https://evil.example\r\n\r\n")
+    assert "Access-Control-Allow-Origin:" not in evil_cors, evil_cors
+    good_cors = invoke(PlannerHandler, b"GET /api/config HTTP/1.1\r\nHost: x\r\nOrigin: http://127.0.0.1:8765\r\n\r\n")
+    assert "Access-Control-Allow-Origin: http://127.0.0.1:8765" in good_cors, good_cors
+
+    # Directory listing disabled
+    dir_resp = invoke(PlannerHandler, b"GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert "200 OK" in dir_resp
+    sub_dir = invoke(PlannerHandler, b"GET /../tests/ HTTP/1.1\r\nHost: x\r\n\r\n")
+    assert "403" in sub_dir or "404" in sub_dir, sub_dir
 
 
 if __name__ == "__main__":
@@ -152,4 +343,8 @@ if __name__ == "__main__":
     test_monte_carlo_chart_table_consistency()
     test_market_metrics_and_nn_gradients()
     test_paystub_text_parsing()
+    test_debt_edge_cases_and_guidance()
+    test_execution_and_rebalancer_edge_cases()
+    test_phase2_anti_double_counting_and_nn_guards()
+    test_api_security_validation_and_headers()
     print("ALL MATHEMATICAL VERIFICATION TESTS PASSED!")

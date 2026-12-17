@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,18 @@ from typing import Any
 PROJECT_ROOT = Path(__file__).resolve().parent
 OCR_SWIFT = PROJECT_ROOT / "tools" / "paystub_ocr.swift"
 OCR_BIN = PROJECT_ROOT / "tools" / "paystub_ocr"
+_OCR_BUILD_LOCK = threading.Lock()
+
+ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".heic", ".heif"}
+MAGIC_MIME_MAP = {
+    ".pdf": "application/pdf",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".heic": "image/heic",
+    ".heif": "image/heif",
+}
 
 MONEY_RE = re.compile(
     r"(?:\$\s*([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?|[0-9]+(?:\.[0-9]{2})?)"
@@ -71,20 +84,24 @@ def load_env(env_path: Path | None = None) -> dict[str, str]:
 def _ensure_ocr_binary() -> Path | None:
     if sys.platform != "darwin":
         return None
-    if OCR_BIN.exists():
-        if OCR_SWIFT.exists() and OCR_SWIFT.stat().st_mtime > OCR_BIN.stat().st_mtime:
-            pass
-        else:
-            return OCR_BIN
-    if OCR_SWIFT.exists() and Path("/usr/bin/swiftc").exists():
-        res = subprocess.run(
-            ["/usr/bin/swiftc", "-O", str(OCR_SWIFT), "-o", str(OCR_BIN)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        if res.returncode == 0 and OCR_BIN.exists():
-            return OCR_BIN
+    with _OCR_BUILD_LOCK:
+        if OCR_BIN.exists():
+            if OCR_SWIFT.exists() and OCR_SWIFT.stat().st_mtime > OCR_BIN.stat().st_mtime:
+                pass
+            else:
+                return OCR_BIN
+        if OCR_SWIFT.exists() and Path("/usr/bin/swiftc").exists():
+            try:
+                res = subprocess.run(
+                    ["/usr/bin/swiftc", "-O", str(OCR_SWIFT), "-o", str(OCR_BIN)],
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                if res.returncode == 0 and OCR_BIN.exists():
+                    return OCR_BIN
+            except (subprocess.SubprocessError, OSError):
+                return None
     return OCR_BIN if OCR_BIN.exists() else None
 
 
@@ -92,25 +109,29 @@ def _extract_text_via_macos_ocr(file_bytes: bytes, suffix: str) -> tuple[str, st
     ocr_bin = _ensure_ocr_binary()
     if not ocr_bin:
         return "", "OCR helper unavailable"
-    with tempfile.NamedTemporaryFile(suffix=suffix, delete=True) as tmp:
-        tmp.write(file_bytes)
-        tmp.flush()
-        res = subprocess.run(
-            [str(ocr_bin), tmp.name],
-            capture_output=True,
-            text=True,
-            timeout=25,
-        )
-        if res.returncode == 0:
-            return res.stdout.strip(), res.stderr.strip()
-        return "", res.stderr.strip()
+    safe_suffix = suffix if suffix in ALLOWED_EXTENSIONS else ".png"
+    try:
+        with tempfile.NamedTemporaryFile(suffix=safe_suffix, delete=True) as tmp:
+            tmp.write(file_bytes)
+            tmp.flush()
+            res = subprocess.run(
+                [str(ocr_bin), tmp.name],
+                capture_output=True,
+                text=True,
+                timeout=25,
+            )
+            if res.returncode == 0:
+                return res.stdout.strip(), res.stderr.strip()
+            return "", res.stderr.strip()
+    except (subprocess.SubprocessError, OSError) as exc:
+        return "", f"Local OCR failed: {type(exc).__name__}"
 
 
-def _parse_gemini_paystub(file_bytes: bytes, mime_type: str, api_key: str) -> dict[str, Any] | None:
+def _parse_gemini_paystub(file_bytes: bytes, mime_type: str, api_key: str) -> tuple[dict[str, Any] | None, str]:
     """Optional cloud extraction when GEMINI_API_KEY is configured."""
     url = (
         "https://generativelanguage.googleapis.com/v1beta/models/"
-        f"gemini-2.5-flash:generateContent?key={api_key}"
+        "gemini-2.5-flash:generateContent"
     )
     prompt = (
         "Extract paystub fields as compact JSON only with keys: "
@@ -137,7 +158,10 @@ def _parse_gemini_paystub(file_bytes: bytes, mime_type: str, api_key: str) -> di
     req = urllib.request.Request(
         url,
         data=json.dumps(body).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "x-goog-api-key": api_key,
+        },
         method="POST",
     )
     try:
@@ -152,9 +176,9 @@ def _parse_gemini_paystub(file_bytes: bytes, mime_type: str, api_key: str) -> di
             "frequency": parsed.get("frequency"),
             "engine": "gemini",
             "confidence": "high" if parsed.get("net_pay") else "low",
-        }
-    except Exception:
-        return None
+        }, ""
+    except Exception as exc:
+        return None, f"Gemini OCR failed ({type(exc).__name__})"
 
 
 def _extract_amounts(line: str) -> list[float]:
@@ -208,11 +232,8 @@ def _parse_amount_from_window(lines: list[str], idx: int) -> float | None:
     """Look on current line (or immediate next line if current has none) for current-period dollar amount."""
     same_line_vals = _extract_amounts(lines[idx])
     if same_line_vals:
-        return (
-            min(same_line_vals)
-            if len(same_line_vals) >= 2 and max(same_line_vals) > same_line_vals[0] * 1.8
-            else same_line_vals[0]
-        )
+        lo, hi = min(same_line_vals), max(same_line_vals)
+        return lo if (len(same_line_vals) >= 2 and hi > lo * 1.8) else same_line_vals[0]
 
     if idx + 1 < len(lines):
         # Do not grab a number from the next line if the next line belongs to another field label
@@ -220,11 +241,8 @@ def _parse_amount_from_window(lines: list[str], idx: int) -> float | None:
         if not any(re.search(p, next_ln, re.I) for p in NET_PATTERNS + GROSS_PATTERNS):
             next_vals = _extract_amounts(next_ln)
             if next_vals:
-                return (
-                    min(next_vals)
-                    if len(next_vals) >= 2 and max(next_vals) > next_vals[0] * 1.8
-                    else next_vals[0]
-                )
+                lo, hi = min(next_vals), max(next_vals)
+                return lo if (len(next_vals) >= 2 and hi > lo * 1.8) else next_vals[0]
     return None
 
 
@@ -245,12 +263,16 @@ def _detect_frequency(text: str) -> str | None:
             try:
                 d1 = datetime.strptime(m.group(1), fmt)
                 d2 = datetime.strptime(m.group(2), fmt)
-                days = abs((d2 - d1).days) + 1
+                if d2 < d1:
+                    d1, d2 = d2, d1
+                days = (d2 - d1).days + 1
                 if 5 <= days <= 9:
                     return "weekly"
-                if 12 <= days <= 15:
+                if (d1.day == 1 and d2.day == 15) or (d1.day == 16 and d2.day >= 28):
+                    return "semimonthly"
+                if 12 <= days <= 14:
                     return "biweekly"
-                if 15 < days <= 17:
+                if 15 <= days <= 17:
                     return "semimonthly"
                 if 27 <= days <= 32:
                     return "monthly"
@@ -270,11 +292,15 @@ def extract_paystub_fields(text: str) -> dict[str, Any]:
     lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
     net_pay, gross_pay = _extract_table_summary_row(lines)
 
-    for i, ln in enumerate(lines):
-        if net_pay is None and any(re.search(pat, ln, re.I) for pat in NET_PATTERNS):
-            net_pay = _parse_amount_from_window(lines, i)
-        if gross_pay is None and any(re.search(pat, ln, re.I) for pat in GROSS_PATTERNS):
-            gross_pay = _parse_amount_from_window(lines, i)
+    ytd_only_re = re.compile(r"^\s*(?:ytd|year[\s-]?to[\s-]?date)\b", re.I)
+    for allow_ytd_line in (False, True):
+        for i, ln in enumerate(lines):
+            if not allow_ytd_line and ytd_only_re.search(ln):
+                continue
+            if net_pay is None and any(re.search(pat, ln, re.I) for pat in NET_PATTERNS):
+                net_pay = _parse_amount_from_window(lines, i)
+            if gross_pay is None and any(re.search(pat, ln, re.I) for pat in GROSS_PATTERNS):
+                gross_pay = _parse_amount_from_window(lines, i)
 
     employer: str | None = None
     skip_words = ("earnings", "statement", "paystub", "pay stub", "advice", "period", "check date", "ssn")
@@ -299,12 +325,75 @@ def extract_paystub_fields(text: str) -> dict[str, Any]:
     }
 
 
+def _detect_magic_format(file_bytes: bytes) -> tuple[str | None, str | None]:
+    """Verify actual binary header magic bytes and return (ext, mime)."""
+    if file_bytes.startswith(b"%PDF-"):
+        return ".pdf", "application/pdf"
+    if file_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png", "image/png"
+    if file_bytes.startswith(b"\xff\xd8\xff"):
+        return ".jpg", "image/jpeg"
+    if len(file_bytes) >= 12 and file_bytes[:4] == b"RIFF" and file_bytes[8:12] == b"WEBP":
+        return ".webp", "image/webp"
+    if len(file_bytes) >= 12 and file_bytes[4:8] == b"ftyp" and file_bytes[8:12] in (
+        b"heic", b"heix", b"hevc", b"hevx", b"mif1", b"msf1"
+    ):
+        return ".heic", "image/heic"
+    return None, None
+
+
+def _sanitize_ext(filename: str, mime_type: str) -> str:
+    clean_name = re.sub(r"[\x00-\x1f/\\]", "", filename or "paystub.pdf")
+    ext = Path(clean_name).suffix.lower()
+    if ext in ALLOWED_EXTENSIONS:
+        return ext
+    mime = (mime_type or "").lower()
+    for allowed_ext, m in MAGIC_MIME_MAP.items():
+        if m in mime:
+            return allowed_ext
+    return ""
+
+
+def parse_paystub_text(text: str, engine: str = "client_ocr") -> dict[str, Any]:
+    """Parse pre-extracted OCR text (e.g., from client-side Tesseract.js) without raw binary upload."""
+    parsed = extract_paystub_fields(text)
+    parsed["engine"] = engine
+    if parsed["net_pay"] is None:
+        parsed["warning"] = "Could not detect Net Pay automatically — please review or enter it below."
+    return parsed
+
+
 def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") -> dict[str, Any]:
     """Parse an uploaded PDF or image paystub without keeping any temporary files."""
+    magic_ext, magic_mime = _detect_magic_format(file_bytes)
+    req_ext = _sanitize_ext(filename, mime_type)
+
+    if not magic_ext or not magic_mime:
+        return {
+            "employer": None,
+            "net_pay": None,
+            "gross_pay": None,
+            "frequency": None,
+            "confidence": "low",
+            "preview": [],
+            "engine": "rejected",
+            "warning": "Unsupported or unrecognized file format. Please upload a valid PDF, PNG, JPG, WEBP, or HEIC paystub.",
+        }
+
+    if req_ext and req_ext != magic_ext and not ({req_ext, magic_ext} <= {".jpg", ".jpeg", ".heic", ".heif"}):
+        return {
+            "employer": None,
+            "net_pay": None,
+            "gross_pay": None,
+            "frequency": None,
+            "confidence": "low",
+            "preview": [],
+            "engine": "rejected",
+            "warning": "File contents do not match the filename extension.",
+        }
+
     env = load_env()
-    ext = Path(filename or "paystub.pdf").suffix.lower()
-    if not ext:
-        ext = ".pdf" if "pdf" in mime_type.lower() else ".png"
+    ext = magic_ext
 
     text, ocr_err = _extract_text_via_macos_ocr(file_bytes, ext)
     if text:
@@ -314,9 +403,9 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
             return parsed
 
     gemini_key = env.get("GEMINI_API_KEY", "").strip()
+    gemini_err = ""
     if gemini_key:
-        guess_mime = mime_type or ("application/pdf" if ext == ".pdf" else "image/jpeg")
-        gem = _parse_gemini_paystub(file_bytes, guess_mime, gemini_key)
+        gem, gemini_err = _parse_gemini_paystub(file_bytes, magic_mime, gemini_key)
         if gem:
             return gem
 
@@ -330,18 +419,27 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
             if pdf_text:
                 parsed = extract_paystub_fields(pdf_text)
                 parsed["engine"] = "pypdf"
-                if parsed["net_pay"] is not None:
-                    return parsed
+                if parsed["net_pay"] is None:
+                    parsed["warning"] = "PDF text read, but Net Pay label was unclear — verify below."
+                return parsed
+            return {
+                "employer": None,
+                "net_pay": None,
+                "gross_pay": None,
+                "frequency": None,
+                "confidence": "low",
+                "preview": [],
+                "engine": "pypdf_empty",
+                "warning": "Scanned image PDF detected with no selectable text — upload a screenshot/photo instead.",
+            }
         except Exception:
             pass
 
-        ascii_text = file_bytes.decode("latin-1", errors="ignore")
-        strings = re.findall(r"\(([^()]{2,120})\)", ascii_text)
-        if strings:
-            parsed = extract_paystub_fields("\n".join(strings))
-            parsed["engine"] = "pdf_text_fallback"
-            return parsed
-
+    warning = gemini_err or (
+        "Server photo OCR requires macOS Vision locally or GEMINI_API_KEY; client OCR fallback can scan photos in-browser."
+        if ocr_err
+        else "Could not extract Net Pay automatically — enter manually below."
+    )
     return {
         "employer": None,
         "net_pay": None,
@@ -350,10 +448,5 @@ def parse_paystub_upload(file_bytes: bytes, filename: str, mime_type: str = "") 
         "confidence": "low",
         "preview": [],
         "engine": "none",
-        "warning": (
-            "Image OCR requires macOS Vision locally or GEMINI_API_KEY in cloud env; "
-            "text PDFs work out of the box."
-            if ocr_err
-            else ""
-        ),
+        "warning": warning,
     }

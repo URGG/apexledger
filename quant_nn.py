@@ -58,10 +58,11 @@ def extract_feature_vector(prices: list[float], idx: int) -> list[float] | None:
     if idx < 52 or idx >= len(prices):
         return None
 
-    p_now = prices[idx]
-    if p_now <= 0:
+    window = prices[idx - 52 : idx + 1]
+    if any(px is None or not math.isfinite(px) or px <= 0 for px in window):
         return None
 
+    p_now = prices[idx]
     mom_4 = (p_now / prices[idx - 4]) - 1.0
     mom_13 = (p_now / prices[idx - 13]) - 1.0
     mom_26 = (p_now / prices[idx - 26]) - 1.0
@@ -256,6 +257,8 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
             feat = extract_feature_vector(prices, idx)
             if feat is None:
                 continue
+            if prices[idx + FORWARD_WEEKS] <= 0 or not math.isfinite(prices[idx + FORWARD_WEEKS]):
+                continue
             fwd_ret = (prices[idx + FORWARD_WEEKS] / prices[idx]) - 1.0
             vol_13 = max(feat[4], 0.08)
             # Forward quarterly Sharpe-like target: return per unit volatility
@@ -263,6 +266,7 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
             samples.append(
                 {
                     "date": dates[idx],
+                    "target_date": dates[idx + FORWARD_WEEKS],
                     "symbol": sym,
                     "x": feat,
                     "y": target_risk_adj,
@@ -276,12 +280,14 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
         return {"available": False, "reason": "Insufficient historical dates.", "rankings": []}
 
     split_idx = int(len(unique_dates) * 0.70)
-    # 13-week purge gap before test start prevents overlapping forward-return leakage
-    train_cutoff_date = unique_dates[max(0, split_idx - FORWARD_WEEKS)]
     test_start_date = unique_dates[split_idx]
 
-    train_rows = [r for r in samples if r["date"] <= train_cutoff_date]
+    # Strict purge: every training sample's forward target window must end BEFORE test_start_date
+    train_rows = [r for r in samples if r["target_date"] < test_start_date]
     test_rows = [r for r in samples if r["date"] >= test_start_date]
+    train_cutoff_date = train_rows[-1]["date"] if train_rows else ""
+    if len(train_rows) < 30 or len(test_rows) < 10:
+        return {"available": False, "reason": "Insufficient purged split samples.", "rankings": []}
 
     train_x_raw = [r["x"] for r in train_rows]
     train_y = [r["y"] for r in train_rows]
@@ -337,8 +343,9 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
         raw_f = info["features"]
         scaled_f = _apply_scaler([raw_f], full_means, full_stds)[0]
         raw_pred = final_model.predict(scaled_f)
-        # Map risk-adjusted signal smoothly to a 0-100 quantitative score via sigmoid
-        score = round(100.0 / (1.0 + math.exp(-2.2 * raw_pred)), 1)
+        # Map risk-adjusted signal smoothly to a 0-100 quantitative score via overflow-safe sigmoid
+        exponent = max(-50.0, min(50.0, -2.2 * raw_pred))
+        score = round(100.0 / (1.0 + math.exp(exponent)), 1)
         metrics = assets[sym].get("metrics", {})
         rankings.append(
             {

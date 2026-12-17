@@ -8,12 +8,17 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
   <title>ApexLedger — Your Money, Debt &amp; Investing Roadmap</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"></script>
+  <script
+    src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.1/dist/umd/supabase.min.js"
+    integrity="sha384-YieCqqg9gQufX7+5HcFvCEg/n3KUEdl8/Jb+A6J0npf1mB740VayvwKjTrtCeUoy"
+    crossorigin="anonymous"
+  ></script>
 </head>
 <body>
   <!-- Clean Single-Row Navigation Header -->
@@ -29,28 +34,32 @@
         <span class="brand-name">ApexLedger</span>
       </div>
 
-      <nav class="main-nav" id="main-nav" aria-label="Main Sections">
-        <button type="button" class="nav-pill is-active" data-view="cashflow">Overview &amp; Debt</button>
-        <button type="button" class="nav-pill" data-view="execute">How to Invest</button>
-        <button type="button" class="nav-pill" data-view="markets">Market Explorer</button>
-        <button type="button" class="nav-pill" data-view="forecast">40-Year Plan</button>
+      <nav class="main-nav" id="main-nav" role="tablist" aria-label="Main Sections">
+        <button type="button" class="nav-pill is-active" role="tab" aria-selected="true" aria-controls="view-cashflow" data-view="cashflow">Overview &amp; Debt</button>
+        <button type="button" class="nav-pill" role="tab" aria-selected="false" aria-controls="view-execute" data-view="execute">How to Invest</button>
+        <button type="button" class="nav-pill" role="tab" aria-selected="false" aria-controls="view-markets" data-view="markets">Market Explorer</button>
+        <button type="button" class="nav-pill" role="tab" aria-selected="false" aria-controls="view-forecast" data-view="forecast">40-Year Plan</button>
       </nav>
 
       <div class="header-actions">
         <div class="custom-select compact-select" id="preset-select">
           <input type="hidden" id="active_preset" value="cards_and_car" />
-          <button type="button" class="select-trigger select-pill" aria-haspopup="listbox" aria-expanded="false">
+          <button type="button" class="select-trigger select-pill" aria-haspopup="listbox" aria-expanded="false" aria-controls="preset-menu">
             <span class="select-value">Sample: Cards &amp; Car</span>
             <svg class="select-chevron" width="14" height="14" viewBox="0 0 16 16" fill="none"><path d="M4 6l4 4 4-4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
           <ul class="select-menu select-menu-right" role="listbox" id="preset-menu">
-            <li class="select-option is-selected" role="option" data-value="cards_and_car" data-label="Sample: Cards &amp; Car"><span class="opt-title">Cards &amp; Car Debt</span><span class="opt-desc">Solo earner paying off card + auto loan</span></li>
-            <li class="select-option" role="option" data-value="building_credit" data-label="Sample: Building Credit"><span class="opt-title">Starting Out &amp; Credit</span><span class="opt-desc">Early career building credit &amp; savings</span></li>
-            <li class="select-option" role="option" data-value="dual_income" data-label="Sample: Dual Income"><span class="opt-title">Couple / Dual Income</span><span class="opt-desc">2 paychecks, shared bills &amp; loans</span></li>
-            <li class="select-option" role="option" data-value="debt_free" data-label="Sample: Debt-Free"><span class="opt-title">Debt-Free Builder</span><span class="opt-desc">Zero debt, maximizing long-term compounding</span></li>
-            <li class="select-option" role="option" data-value="blank" data-label="Start From Scratch ($0)"><span class="opt-title">Start From Scratch ($0)</span><span class="opt-desc">Clear everything and enter your own numbers</span></li>
+            <li class="select-option is-selected" role="option" aria-selected="true" data-value="cards_and_car" data-label="Sample: Cards &amp; Car"><span class="opt-title">Cards &amp; Car Debt</span><span class="opt-desc">Solo earner paying off card + auto loan</span></li>
+            <li class="select-option" role="option" aria-selected="false" data-value="building_credit" data-label="Sample: Building Credit"><span class="opt-title">Starting Out &amp; Credit</span><span class="opt-desc">Early career building credit &amp; savings</span></li>
+            <li class="select-option" role="option" aria-selected="false" data-value="dual_income" data-label="Sample: Dual Income"><span class="opt-title">Couple / Dual Income</span><span class="opt-desc">2 paychecks, shared bills &amp; loans</span></li>
+            <li class="select-option" role="option" aria-selected="false" data-value="debt_free" data-label="Sample: Debt-Free"><span class="opt-title">Debt-Free Builder</span><span class="opt-desc">Zero debt, maximizing long-term compounding</span></li>
+            <li class="select-option" role="option" aria-selected="false" data-value="blank" data-label="Start From Scratch ($0)"><span class="opt-title">Start From Scratch ($0)</span><span class="opt-desc">Clear everything and enter your own numbers</span></li>
           </ul>
         </div>
+
+        <button type="button" id="print-plan-btn" class="icon-btn" title="Print or Save PDF Summary" aria-label="Print or save PDF summary">
+          ⎙
+        </button>
 
         <button type="button" id="theme-toggle-btn" class="icon-btn" title="Switch Light / Dark Theme" aria-label="Toggle color theme">
           <span id="theme-icon">☾</span>
@@ -65,6 +74,10 @@
   </header>
 
   <main class="container page-body">
+    <div id="plan-error-banner" class="plan-alert" role="alert" hidden>
+      <span id="plan-error-text">Unable to reach planning API.</span>
+      <button type="button" id="retry-plan-btn" class="soft-btn">Retry</button>
+    </div>
     <!-- Hero Summary Strip (3 Clear Human Questions) -->
     <section class="hero-metrics" aria-label="Your Financial Snapshot">
       <div class="hero-card">
@@ -87,8 +100,8 @@
 
       <div class="hero-card hero-card-accent">
         <div class="hero-card-top">
-          <span class="hero-label">40-Year Retirement Outlook</span>
-          <button type="button" class="tip-btn" data-tip="Median expected portfolio value in today's purchasing power (Classic 90/10 mix), assuming freed debt cash automatically rolls into investing." aria-label="Explain 40-year outlook">?</button>
+          <span class="hero-label">Retirement Outlook</span>
+          <button type="button" class="tip-btn" data-tip="Median expected portfolio value in today's purchasing power for your selected mix, assuming freed debt cash rolls into investing." aria-label="Explain 40-year outlook">?</button>
         </div>
         <div class="hero-num num" id="kpi-wealth-hero">$0</div>
         <div class="hero-sub num" id="kpi-wealth-sub">Today's purchasing power</div>
@@ -96,16 +109,16 @@
     </section>
 
     <!-- ==================== VIEW 1: OVERVIEW & DEBT (ROCKET MONEY STYLE) ==================== -->
-    <section class="app-view is-active" id="view-cashflow">
+    <section class="app-view is-active" id="view-cashflow" role="tabpanel">
       <div class="split-layout">
         <!-- Left Column: Guided Friendly Input Flow -->
         <div class="col-stack">
           <div class="step-pill-bar">
-            <div class="step-tabs" id="step-tabs">
-              <button type="button" class="step-tab is-active" data-step="1">1. Income</button>
-              <button type="button" class="step-tab" data-step="2">2. Bills</button>
-              <button type="button" class="step-tab" data-step="3">3. Debt &amp; Credit</button>
-              <button type="button" class="step-tab" data-step="4">4. Investing</button>
+            <div class="step-tabs" id="step-tabs" role="tablist" aria-label="Setup Steps">
+              <button type="button" class="step-tab is-active" role="tab" aria-selected="true" data-step="1">1. Income</button>
+              <button type="button" class="step-tab" role="tab" aria-selected="false" data-step="2">2. Bills</button>
+              <button type="button" class="step-tab" role="tab" aria-selected="false" data-step="3">3. Debt &amp; Credit</button>
+              <button type="button" class="step-tab" role="tab" aria-selected="false" data-step="4">4. Investing</button>
             </div>
             <button type="button" id="toggle-all-steps" class="link-btn">Show All</button>
           </div>
@@ -139,7 +152,7 @@
               <span>Save copy privately in my Supabase Paystub Vault</span>
             </label>
 
-            <div id="scan-status" class="scan-status" hidden></div>
+            <div id="scan-status" class="scan-status" aria-live="polite" hidden></div>
 
             <div id="scan-preview" class="scan-preview" hidden>
               <div class="scan-preview-head">
@@ -317,9 +330,12 @@
               Now: $150/mo → After Debt: $150/mo
             </div>
 
-            <div class="step-footer">
+            <div class="step-footer" style="flex-wrap:wrap; gap:8px;">
               <button type="button" class="soft-btn" data-goto-step="3">← Back</button>
-              <button type="button" id="use-post-debt-btn" class="primary-soft-btn">Use 50% of Post-Debt Cash</button>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button type="button" id="use-post-debt-btn" class="primary-soft-btn">Use 50% of Post-Debt Cash</button>
+                <button type="button" class="btn-primary" data-jump-view="execute">See How to Invest →</button>
+              </div>
             </div>
           </section>
         </div>
@@ -363,8 +379,8 @@
             </div>
 
             <div class="chart-surface">
-              <svg id="debt-burndown-chart" viewBox="0 0 640 190" preserveAspectRatio="none" aria-label="Debt payoff curve"></svg>
-              <div class="chart-legend">
+              <svg id="debt-burndown-chart" viewBox="0 0 640 190" aria-label="Debt payoff curve"></svg>
+              <div class="chart-legend" id="debt-chart-legend">
                 <span><i class="swatch s1"></i>Your Fast-Track (<span id="legend-strat-name">Avalanche</span>)</span>
                 <span><i class="swatch s-neg-dashed"></i>Minimum Payments Only</span>
               </div>
@@ -380,9 +396,9 @@
                 <h2>Your Next Best Steps</h2>
                 <p class="subcopy">Tailored advice based on your exact bills, interest rates, and credit.</p>
               </div>
-              <div class="segmented-control" id="advice-tabs">
-                <button type="button" class="seg-btn is-active" data-advice-tab="plan">Action Plan</button>
-                <button type="button" class="seg-btn" data-advice-tab="credit">Build Credit</button>
+              <div class="segmented-control" id="advice-tabs" role="tablist">
+                <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-advice-tab="plan">Action Plan</button>
+                <button type="button" class="seg-btn" role="tab" aria-selected="false" data-advice-tab="credit">Build Credit</button>
               </div>
             </div>
 
@@ -399,7 +415,7 @@
     </section>
 
     <!-- ==================== VIEW 2: HOW TO INVEST & EXECUTE ==================== -->
-    <section class="app-view" id="view-execute">
+    <section class="app-view" id="view-execute" role="tabpanel">
       <div class="split-layout">
         <div class="col-stack">
           <section class="surface">
@@ -443,8 +459,8 @@
               </div>
             </div>
 
-            <div class="field-label" style="margin-top:12px;">
-              <span>Risk &amp; Growth Mix</span>
+            <div class="field-label" id="exec-mix-wrap" style="margin-top:12px;">
+              <span>Risk &amp; Growth Mix <span class="muted small" id="exec-mix-hint"></span></span>
               <div class="custom-select" id="exec-mix-select">
                 <input type="hidden" id="exec_mix" value="Classic 20s (90/10)" />
                 <button type="button" class="select-trigger" aria-haspopup="listbox" aria-expanded="false">
@@ -465,7 +481,7 @@
             </label>
 
             <div class="field-grid cols-2" style="margin-top:10px;">
-              <label>Monthly Match Target ($/mo)<input type="number" id="exec_match_cap" value="200" min="0" step="25" /></label>
+              <label id="exec-match-wrap">Monthly Match Target ($/mo)<input type="number" id="exec_match_cap" value="200" min="0" step="25" /></label>
               <label>Monthly Investment ($/mo)<input type="number" id="exec_monthly_mirror" value="150" min="0" step="50" /></label>
             </div>
           </section>
@@ -540,7 +556,10 @@
               </table>
             </div>
 
-            <h3 class="section-kicker">Getting Started Checklist</h3>
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:10px;">
+              <h3 class="section-kicker" style="margin:0;">Getting Started Checklist</h3>
+              <span class="soft-pill num" id="checklist-progress-badge">0 of 5 complete</span>
+            </div>
             <div id="launch-checklist" class="checklist-grid"></div>
           </section>
         </div>
@@ -548,9 +567,9 @@
     </section>
 
     <!-- ==================== VIEW 3: MARKET EXPLORER (ROBINHOOD STYLE) ==================== -->
-    <section class="app-view" id="view-markets">
+    <section class="app-view" id="view-markets" role="tabpanel">
       <div class="market-banner">
-        <span class="subcopy" id="market-status-text">Loading live market data...</span>
+        <span class="subcopy" id="market-status-text" aria-live="polite">Loading live market data...</span>
         <button type="button" id="refresh-market-btn" class="soft-btn">Refresh Live Quotes</button>
       </div>
 
@@ -578,18 +597,18 @@
                 <div class="rh-price num" id="rh-price">$—</div>
                 <div class="rh-change num" id="rh-change">—</div>
               </div>
-              <div class="segmented-control" id="rh-timeframes">
-                <button type="button" class="tf-btn" data-tf="1m">1M</button>
-                <button type="button" class="tf-btn" data-tf="3m">3M</button>
-                <button type="button" class="tf-btn" data-tf="6m">6M</button>
-                <button type="button" class="tf-btn is-active" data-tf="1y">1Y</button>
-                <button type="button" class="tf-btn" data-tf="5y">5Y</button>
-                <button type="button" class="tf-btn" data-tf="10y">10Y</button>
+              <div class="segmented-control" id="rh-timeframes" role="tablist">
+                <button type="button" class="tf-btn" role="tab" aria-selected="false" data-tf="1m">1M</button>
+                <button type="button" class="tf-btn" role="tab" aria-selected="false" data-tf="3m">3M</button>
+                <button type="button" class="tf-btn" role="tab" aria-selected="false" data-tf="6m">6M</button>
+                <button type="button" class="tf-btn is-active" role="tab" aria-selected="true" data-tf="1y">1Y</button>
+                <button type="button" class="tf-btn" role="tab" aria-selected="false" data-tf="5y">5Y</button>
+                <button type="button" class="tf-btn" role="tab" aria-selected="false" data-tf="10y">10Y</button>
               </div>
             </div>
 
             <div class="chart-surface" style="margin-top:12px;">
-              <svg id="rh-price-chart" viewBox="0 0 640 220" preserveAspectRatio="none" aria-label="ETF price history"></svg>
+              <svg id="rh-price-chart" viewBox="0 0 640 220" aria-label="ETF price history"></svg>
             </div>
 
             <div class="stats-grid num" id="rh-stats-strip" style="margin-top:12px;"></div>
@@ -633,7 +652,7 @@
                 <thead>
                   <tr>
                     <th>Rank / ETF</th>
-                    <th>AI Score</th>
+                    <th>AI Score <button type="button" class="tip-btn" data-tip="0-100 signal from our walk-forward neural network comparing forward 13-week return per unit of risk across core ETFs. Click any row to load its chart." aria-label="Explain AI Score">?</button></th>
                     <th>3-Mo Return</th>
                     <th>52W Drop</th>
                     <th>10Y Avg</th>
@@ -655,7 +674,7 @@
     </section>
 
     <!-- ==================== VIEW 4: 40-YEAR PLAN & ACADEMY ==================== -->
-    <section class="app-view" id="view-forecast">
+    <section class="app-view" id="view-forecast" role="tabpanel">
       <div class="single-stack">
         <section class="surface">
           <div class="surface-head">
@@ -663,13 +682,19 @@
               <h2>40-Year Wealth Projection (Today's Dollars)</h2>
               <p class="subcopy num" id="projection-sub">800 simulated market futures • Chart matches table to the exact dollar</p>
             </div>
-            <span class="soft-pill num" id="total-contributed-tag">Total Contributed: $0</span>
+            <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+              <div class="segmented-control" id="wealth-dollars-tabs" role="tablist">
+                <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-dollars-mode="real">Today's $</button>
+                <button type="button" class="seg-btn" role="tab" aria-selected="false" data-dollars-mode="nominal">Future $</button>
+              </div>
+              <span class="soft-pill num" id="total-contributed-tag">Total Contributed: $0</span>
+            </div>
           </div>
 
           <div class="chart-surface">
             <div class="chart-hover-readout num" id="wealth-hover-readout">Hover or drag across the chart to inspect wealth by year</div>
-            <svg id="growth-chart" viewBox="0 0 820 250" preserveAspectRatio="none" aria-label="40-year Monte Carlo fan chart"></svg>
-            <div class="chart-legend">
+            <svg id="growth-chart" viewBox="0 0 820 250" aria-label="40-year Monte Carlo fan chart"></svg>
+            <div class="chart-legend" id="wealth-chart-legend">
               <span><i class="swatch s1"></i>All-Stock (100/0)</span>
               <span><i class="swatch s2"></i>Classic 20s (90/10)</span>
               <span><i class="swatch s3"></i>Balanced (80/20)</span>
@@ -683,7 +708,7 @@
                 <tr>
                   <th>Portfolio Mix</th>
                   <th>Unlucky Market (10th) <button type="button" class="tip-btn" data-tip="90% of simulated histories ended higher than this (shown in today's purchasing power)." aria-label="Explain 10th Percentile">?</button></th>
-                  <th>Typical Outcome (Median) <button type="button" class="tip-btn" data-tip="Middle simulated outcome in TODAY'S purchasing power after 2.5%/yr inflation." aria-label="Explain Median">?</button></th>
+                  <th id="wealth-median-col-hdr">Typical Outcome (Median) <button type="button" class="tip-btn" data-tip="Middle simulated outcome in TODAY'S purchasing power after 2.5%/yr inflation, plus future nominal value." aria-label="Explain Median">?</button></th>
                   <th>Strong Market (90th) <button type="button" class="tip-btn" data-tip="Top 10% strongest market histories." aria-label="Explain 90th Percentile">?</button></th>
                 </tr>
               </thead>
@@ -698,9 +723,9 @@
               <h2>Investing Guide &amp; Plain-English Terms</h2>
               <p class="subcopy">Learn what every account, fund, and metric means before investing.</p>
             </div>
-            <div class="segmented-control" id="learn-filter-tabs">
-              <button type="button" class="seg-btn is-active" data-learn-view="howto">How to Start (4 Steps)</button>
-              <button type="button" class="seg-btn" data-learn-view="glossary">Terms Explained</button>
+            <div class="segmented-control" id="learn-filter-tabs" role="tablist">
+              <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-learn-view="howto">How to Start (4 Steps)</button>
+              <button type="button" class="seg-btn" role="tab" aria-selected="false" data-learn-view="glossary">Terms Explained</button>
             </div>
           </div>
           <div id="learn-content"></div>
@@ -722,10 +747,10 @@
           Sign in with Supabase to sync your paystubs, debts, checklist, and portfolio securely across phone and desktop.
         </p>
 
-        <div class="segmented-control" id="auth-mode-tabs" style="margin-bottom: 14px; width:100%;">
-          <button type="button" class="seg-btn is-active" data-auth-mode="signin" style="flex:1;">Sign In</button>
-          <button type="button" class="seg-btn" data-auth-mode="signup" style="flex:1;">Create Account</button>
-          <button type="button" class="seg-btn" data-auth-mode="magic" style="flex:1;">Magic Link</button>
+        <div class="segmented-control" id="auth-mode-tabs" role="tablist" style="margin-bottom: 14px; width:100%;">
+          <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-auth-mode="signin" style="flex:1;">Sign In</button>
+          <button type="button" class="seg-btn" role="tab" aria-selected="false" data-auth-mode="signup" style="flex:1;">Create Account</button>
+          <button type="button" class="seg-btn" role="tab" aria-selected="false" data-auth-mode="magic" style="flex:1;">Magic Link</button>
         </div>
 
         <form id="auth-form" class="dynamic-list">
@@ -737,7 +762,7 @@
             Password (min 6 chars)
             <input type="password" id="auth-password" minlength="6" placeholder="••••••••" autocomplete="current-password" />
           </label>
-          <div id="auth-msg" class="auth-msg" hidden></div>
+          <div id="auth-msg" class="auth-msg" aria-live="polite" hidden></div>
           <button type="submit" id="auth-submit-btn" class="btn-primary" style="width:100%; padding:11px;">Sign In</button>
         </form>
       </div>

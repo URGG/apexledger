@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import tempfile
+import threading
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,6 +17,11 @@ CACHE_DIR = PROJECT_ROOT / "cache"
 CACHE_FILE = CACHE_DIR / "market_cache.json"
 TMP_CACHE_FILE = Path("/tmp/apexledger_market_cache.json")
 CACHE_TTL_SECONDS = 900  # 15 minutes
+FAIL_COOLDOWN_SECONDS = 90  # avoid hammering Yahoo Finance when offline or rate-limited
+
+_CACHE_LOCK = threading.Lock()
+_MEM_CACHE: dict[str, Any] | None = None
+_LAST_FAIL_EPOCH = 0.0
 
 TRACKED_ASSETS: dict[str, dict[str, str]] = {
     "VTI": {"name": "Vanguard Total Stock Market ETF", "role": "US Stocks", "expense": "0.03%"},
@@ -38,25 +46,36 @@ def _fetch_yahoo_chart(symbol: str, range_str: str = "10y", interval: str = "1wk
 
     result = raw["chart"]["result"][0]
     meta = result["meta"]
-    timestamps = result.get("timestamp", [])
-    quote = result["indicators"]["quote"][0]
-    raw_closes = quote.get("close", [])
-    adj_list = result["indicators"].get("adjclose", [{}])[0].get("adjclose", raw_closes)
+    timestamps = result.get("timestamp") or []
+    indicators = result.get("indicators") or {}
+    quote_list = indicators.get("quote") or [{}]
+    quote = quote_list[0] if isinstance(quote_list[0], dict) else {}
+    raw_closes = quote.get("close") or []
+    adj_containers = indicators.get("adjclose") or []
+    adj_list = (
+        adj_containers[0].get("adjclose", raw_closes)
+        if adj_containers and isinstance(adj_containers[0], dict)
+        else raw_closes
+    )
 
-    points: list[dict[str, Any]] = []
+    # Deduplicate intra-week duplicate bars (Yahoo appends live Friday bars alongside Monday bars)
+    weekly_by_iso: dict[tuple[int, int], dict[str, Any]] = {}
     for ts, close_v, adj_v in zip(timestamps, raw_closes, adj_list):
         val = adj_v if adj_v is not None else close_v
-        if val is None or val <= 0:
+        if val is None or not math.isfinite(float(val)) or float(val) <= 0:
             continue
-        dt_str = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%d")
-        points.append(
-            {
-                "t": int(ts),
-                "date": dt_str,
-                "price": round(float(close_v if close_v is not None else val), 4),
-                "adj": round(float(val), 4),
-            }
-        )
+        close_num = float(close_v) if (close_v is not None and math.isfinite(float(close_v))) else float(val)
+        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        iso = dt.isocalendar()
+        week_key = (iso.year, iso.week)
+        weekly_by_iso[week_key] = {
+            "t": int(ts),
+            "date": dt.strftime("%Y-%m-%d"),
+            "price": round(close_num, 4),
+            "adj": round(float(val), 4),
+        }
+
+    points = sorted(weekly_by_iso.values(), key=lambda p: p["t"])
 
     latest_price = float(meta.get("regularMarketPrice") or (points[-1]["price"] if points else 0.0))
     return {
@@ -182,8 +201,8 @@ def compute_portfolio_backtests(assets: dict[str, dict[str, Any]]) -> list[dict[
 
 
 def _read_cache() -> dict[str, Any] | None:
-    best: dict[str, Any] | None = None
-    best_epoch = -1.0
+    best: dict[str, Any] | None = _MEM_CACHE
+    best_epoch = float(best.get("fetched_epoch", 0)) if best else -1.0
     for candidate in (TMP_CACHE_FILE, CACHE_FILE):
         if not candidate.exists():
             continue
@@ -198,29 +217,64 @@ def _read_cache() -> dict[str, Any] | None:
     return best
 
 
+def _atomic_write_text(target: Path, text: str) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        os.replace(tmp_path, target)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _write_cache(payload: dict[str, Any]) -> None:
-    serialized = json.dumps(payload)
-    try:
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
-        CACHE_FILE.write_text(serialized, encoding="utf-8")
-        return
-    except OSError:
-        pass
-    try:
-        TMP_CACHE_FILE.write_text(serialized, encoding="utf-8")
-    except OSError:
-        pass
+    global _MEM_CACHE
+    _MEM_CACHE = payload
+    serialized = json.dumps(payload, allow_nan=False)
+    for dest in (CACHE_FILE, TMP_CACHE_FILE):
+        try:
+            _atomic_write_text(dest, serialized)
+            return
+        except OSError:
+            continue
+
+
+def get_cached_market_data() -> dict[str, Any]:
+    """Return memory/disk market cache immediately without performing outbound network I/O."""
+    with _CACHE_LOCK:
+        cached = _read_cache()
+        if cached and cached.get("assets"):
+            return cached
+    return {"status": "cold", "assets": {}, "fetched_epoch": 0}
 
 
 def get_market_data(force_refresh: bool = False) -> dict[str, Any]:
     """Return live Yahoo Finance data (cached up to 15 min), falling back cleanly to last snapshot."""
-    cached = _read_cache()
+    global _LAST_FAIL_EPOCH
     now_ts = datetime.now(timezone.utc).timestamp()
 
-    if not force_refresh and cached:
-        age = now_ts - float(cached.get("fetched_epoch", 0))
-        if age <= CACHE_TTL_SECONDS and cached.get("assets"):
-            return {**cached, "status": "cached_fresh"}
+    with _CACHE_LOCK:
+        cached = _read_cache()
+        if not force_refresh and cached:
+            age = now_ts - float(cached.get("fetched_epoch", 0))
+            if age <= CACHE_TTL_SECONDS and cached.get("assets"):
+                return {**cached, "status": "cached_fresh"}
+
+        if not force_refresh and (now_ts - _LAST_FAIL_EPOCH) < FAIL_COOLDOWN_SECONDS:
+            if cached and cached.get("assets"):
+                return {**cached, "status": "offline_snapshot", "errors": ["Cooling down after upstream error"]}
+            return {
+                "source": "Unavailable (Cooling Down)",
+                "fetched_at": None,
+                "fetched_epoch": 0,
+                "status": "offline_unavailable",
+                "assets": {},
+                "portfolio_backtests": [],
+                "errors": ["Upstream market fetch temporarily cooling down."],
+            }
 
     assets: dict[str, Any] = {}
     errors: list[str] = []
@@ -232,25 +286,28 @@ def get_market_data(force_refresh: bool = False) -> dict[str, Any]:
         except Exception as exc:
             errors.append(f"{sym}: {exc}")
 
-    if len(assets) >= 3:
-        payload = {
-            "source": "Yahoo Finance (Adjusted Close Weekly)",
-            "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
-            "fetched_epoch": now_ts,
-            "status": "live" if not errors else "partial_live",
-            "assets": assets,
-            "portfolio_backtests": compute_portfolio_backtests(assets),
-            "errors": errors,
-        }
-        _write_cache(payload)
-        return payload
+    with _CACHE_LOCK:
+        if len(assets) >= 3:
+            _LAST_FAIL_EPOCH = 0.0
+            payload = {
+                "source": "Yahoo Finance (Adjusted Close Weekly)",
+                "fetched_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
+                "fetched_epoch": now_ts,
+                "status": "live" if not errors else "partial_live",
+                "assets": assets,
+                "portfolio_backtests": compute_portfolio_backtests(assets),
+                "errors": errors,
+            }
+            _write_cache(payload)
+            return payload
 
-    if cached and cached.get("assets"):
-        return {
-            **cached,
-            "status": "offline_snapshot",
-            "errors": errors,
-        }
+        _LAST_FAIL_EPOCH = now_ts
+        if cached and cached.get("assets"):
+            return {
+                **cached,
+                "status": "offline_snapshot",
+                "errors": errors,
+            }
 
     return {
         "source": "Unavailable (Offline)",

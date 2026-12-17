@@ -80,18 +80,19 @@ def simulate_debt_payoff(
     max_months: int = 600,
 ) -> dict:
     """Simulate month-by-month debt payoff under avalanche or snowball vs minimums only."""
+    MAX_BALANCE_CAP = 1e9
     active_debts = [
         {
-            "name": d.name.strip() or "Unnamed Debt",
+            "name": (d.name.strip() or "Unnamed Debt")[:80],
             "category": d.category,
             "balance": max(0.0, float(d.balance)),
-            "apr": max(0.0, float(d.apr)),
+            "apr": min(100.0, max(0.0, float(d.apr))),
             "min_payment": max(0.0, float(d.min_payment)),
             "payoff_month": None,
             "interest_paid": 0.0,
         }
         for d in debts
-        if d.balance > 0
+        if float(d.balance) > 0.01
     ]
 
     if not active_debts:
@@ -102,6 +103,7 @@ def simulate_debt_payoff(
             "total_interest": 0.0,
             "min_only_months": 0,
             "min_only_interest": 0.0,
+            "min_only_capped": False,
             "interest_saved": 0.0,
             "months_saved": 0,
             "payoff_order": [],
@@ -111,14 +113,15 @@ def simulate_debt_payoff(
             "underfunded_debts": [],
         }
 
-    # Check if minimum payment fails to cover monthly interest
+    # Check if positive monthly interest exceeds/equals minimum payment (negative/zero amortization)
     underfunded = [
         d["name"]
         for d in active_debts
-        if d["min_payment"] <= d["balance"] * (d["apr"] / 100.0 / 12.0)
+        if (d["balance"] * (d["apr"] / 100.0 / 12.0)) > 0.0
+        and d["min_payment"] <= (d["balance"] * (d["apr"] / 100.0 / 12.0))
     ]
 
-    def run_sim(extra_budget: float) -> tuple[int, float, list[dict], list[dict], int]:
+    def run_sim(extra_budget: float, roll_minimums: bool = True) -> tuple[int, float, list[dict], list[dict], int, bool]:
         items = [dict(d) for d in active_debts]
         month = 0
         total_interest = 0.0
@@ -126,30 +129,38 @@ def simulate_debt_payoff(
         timeline: list[dict] = [{"month": 0, "remaining_balance": start_bal}]
         payoff_order: list[dict] = []
         high_interest_months = 0
+        hit_cap = False
 
         while any(d["balance"] > 0.01 for d in items) and month < max_months:
             month += 1
             if any(d["balance"] > 0.01 and d["apr"] > 7.0 for d in items):
                 high_interest_months = month
 
-            # 1. Accrue monthly interest
+            # 1. Accrue monthly interest (capped to prevent runaway exponentiation on negative amortization)
             for d in items:
                 if d["balance"] > 0.01:
                     monthly_interest = d["balance"] * (d["apr"] / 100.0 / 12.0)
-                    d["balance"] += monthly_interest
-                    d["interest_paid"] += monthly_interest
-                    total_interest += monthly_interest
+                    new_bal = d["balance"] + monthly_interest
+                    if new_bal > MAX_BALANCE_CAP:
+                        monthly_interest = max(0.0, MAX_BALANCE_CAP - d["balance"])
+                        new_bal = MAX_BALANCE_CAP
+                        hit_cap = True
+                    d["balance"] = new_bal
+                    d["interest_paid"] = min(MAX_BALANCE_CAP, d["interest_paid"] + monthly_interest)
+                    total_interest = min(MAX_BALANCE_CAP * len(items), total_interest + monthly_interest)
 
-            # 2. Pay minimums; freed minimums roll into the extra pool
+            # 2. Pay minimums; freed minimums roll forward only when roll_minimums is True
             pool = max(0.0, extra_budget)
             for d in items:
                 if d["balance"] <= 0.01:
-                    pool += d["min_payment"]
+                    if roll_minimums:
+                        pool += d["min_payment"]
                     continue
                 payment = min(d["balance"], d["min_payment"])
                 d["balance"] -= payment
                 if d["balance"] <= 0.01:
-                    pool += d["min_payment"] - payment
+                    if roll_minimums:
+                        pool += d["min_payment"] - payment
                     d["balance"] = 0.0
                     d["payoff_month"] = month
                     payoff_order.append(
@@ -189,13 +200,28 @@ def simulate_debt_payoff(
                     )
 
             total_bal = sum(d["balance"] for d in items)
-            if month <= 12 or month % 3 == 0 or total_bal <= 0.01:
+            if month <= 12 or month % 3 == 0 or total_bal <= 0.01 or month == max_months:
                 timeline.append({"month": month, "remaining_balance": round(total_bal, 2)})
 
-        return month, total_interest, payoff_order, timeline, high_interest_months
+        # Include any balances still unpaid at horizon so UI never claims user is debt-free
+        for d in items:
+            if d["balance"] > 0.01:
+                hit_cap = True
+                payoff_order.append(
+                    {
+                        "name": d["name"],
+                        "category": d["category"],
+                        "apr": d["apr"],
+                        "payoff_month": None,
+                        "remaining_balance": round(d["balance"], 2),
+                        "interest_paid": round(d["interest_paid"], 2),
+                    }
+                )
 
-    months, total_int, order, timeline, high_int_months = run_sim(extra_monthly_budget)
-    min_months, min_int, _, min_timeline, _ = run_sim(0.0)
+        return month, total_interest, payoff_order, timeline, high_interest_months, hit_cap
+
+    months, total_int, order, timeline, high_int_months, _ = run_sim(extra_monthly_budget, roll_minimums=True)
+    min_months, min_int, _, min_timeline, _, min_capped = run_sim(0.0, roll_minimums=False)
 
     total_debt = sum(d["balance"] for d in active_debts)
     high_interest_debt = sum(d["balance"] for d in active_debts if d["apr"] > 7.0)
@@ -207,6 +233,7 @@ def simulate_debt_payoff(
         "total_interest": round(total_int, 2),
         "min_only_months": min_months,
         "min_only_interest": round(min_int, 2),
+        "min_only_capped": min_capped,
         "interest_saved": round(max(0.0, min_int - total_int), 2),
         "months_saved": max(0, min_months - months),
         "payoff_order": order,
@@ -298,7 +325,7 @@ def generate_adaptive_guidance(
                 ),
             }
         )
-    elif emergency_current < recommended_full_ef and debt_plan["high_interest_debt"] <= 0:
+    elif monthly_income > 0 and free_cash_flow > 0 and emergency_current < recommended_full_ef and debt_plan["high_interest_debt"] <= 0:
         action_steps.append(
             {
                 "priority": "Safety Reserve",
@@ -344,7 +371,7 @@ def generate_adaptive_guidance(
                     ),
                 }
             )
-        else:
+        elif free_cash_flow > 0 and monthly_income > 0:
             action_steps.append(
                 {
                     "priority": "Low-APR Debt Only (≤7%)",
@@ -356,11 +383,20 @@ def generate_adaptive_guidance(
                     ),
                 }
             )
+        else:
+            action_steps.append(
+                {
+                    "priority": "Low-APR Debt Only (≤7%)",
+                    "tone": "warn",
+                    "title": "Keep minimums current while freeing cash flow",
+                    "detail": "Once monthly income exceeds living expenses and minimum payments, deploy your surplus toward reserves and index investing.",
+                }
+            )
 
     # 4. Tailored Credit-Building Playbook
     util = credit_info.get("utilization_pct")
     if util is not None:
-        if util > 30:
+        if util >= 30.0:
             credit_tips.append(
                 {
                     "tag": f"Utilization {util:.0f}% (High)",
@@ -372,7 +408,7 @@ def generate_adaptive_guidance(
                     ),
                 }
             )
-        elif util > 10:
+        elif util >= 10.0:
             credit_tips.append(
                 {
                     "tag": f"Utilization {util:.0f}% (Fair)",
@@ -471,74 +507,79 @@ def calculate_execution_blueprint(
     live_prices: dict[str, float] | None = None,
 ) -> dict:
     """Compute exact 2026 tax-advantaged account routing and per-ticker buy orders."""
-    budget = max(0.0, float(monthly_invest))
+    budget_r = round(max(0.0, float(monthly_invest)), 2)
     prices = live_prices or {}
 
     roth_monthly_cap = ROTH_IRA_ANNUAL_LIMIT_2026 / 12.0  # $625.00/mo in 2026
     k401_monthly_cap = K401_ANNUAL_LIMIT_2026 / 12.0    # $2,041.67/mo in 2026
 
-    remaining = budget
-    k401_match_amt = 0.0
+    remaining = budget_r
+    k401_match_raw = 0.0
     if has_401k_match and match_monthly_cap > 0 and remaining > 0:
-        k401_match_amt = min(remaining, float(match_monthly_cap), k401_monthly_cap)
-        remaining -= k401_match_amt
+        k401_match_raw = min(remaining, float(match_monthly_cap), k401_monthly_cap)
+        remaining -= k401_match_raw
 
-    roth_amt = min(remaining, roth_monthly_cap)
-    remaining -= roth_amt
+    roth_raw = min(remaining, roth_monthly_cap)
+    remaining -= roth_raw
 
-    extra_401k_room = max(0.0, k401_monthly_cap - k401_match_amt)
-    extra_tax_adv_amt = min(remaining, extra_401k_room) if has_401k_match else 0.0
-    remaining -= extra_tax_adv_amt
-    taxable_amt = remaining
+    extra_401k_room = max(0.0, k401_monthly_cap - k401_match_raw)
+    extra_tax_adv_raw = min(remaining, extra_401k_room) if has_401k_match else 0.0
+
+    k401_match_amt = round(k401_match_raw, 2)
+    roth_amt = round(min(roth_raw, max(0.0, budget_r - k401_match_amt)), 2)
+    extra_tax_adv_amt = round(min(extra_tax_adv_raw, max(0.0, budget_r - k401_match_amt - roth_amt)), 2)
+    taxable_amt = round(max(0.0, budget_r - k401_match_amt - roth_amt - extra_tax_adv_amt), 2)
 
     accounts = [
         {
             "bucket": "Employer 401(k) — Up to Match",
-            "monthly_dollars": round(k401_match_amt, 2),
+            "monthly_dollars": k401_match_amt,
             "annual_limit": K401_ANNUAL_LIMIT_2026,
             "why": "Instant 100% return on matched dollars; lowers taxable income today.",
         },
         {
             "bucket": "Roth IRA (2026 Cap: $7,500/yr)",
-            "monthly_dollars": round(roth_amt, 2),
+            "monthly_dollars": roth_amt,
             "annual_limit": ROTH_IRA_ANNUAL_LIMIT_2026,
             "why": "Grows 100% tax-free for retirement; contributions can be withdrawn penalty-free in emergencies.",
         },
     ]
-    if extra_tax_adv_amt > 0:
+    if extra_tax_adv_amt >= 0.01:
         accounts.append(
             {
                 "bucket": "Additional 401(k) Contributions",
-                "monthly_dollars": round(extra_tax_adv_amt, 2),
+                "monthly_dollars": extra_tax_adv_amt,
                 "annual_limit": K401_ANNUAL_LIMIT_2026,
                 "why": "Maxes out tax-sheltered space before using a taxable brokerage.",
             }
         )
-    if taxable_amt > 0:
+    if taxable_amt >= 0.01:
         accounts.append(
             {
                 "bucket": "Taxable Brokerage Account",
-                "monthly_dollars": round(taxable_amt, 2),
+                "monthly_dollars": taxable_amt,
                 "annual_limit": None,
                 "why": "Flexible investing with no income caps or withdrawal age rules.",
             }
         )
 
     broker_key = brokerage if brokerage in TARGET_DATE_FUNDS else "fidelity"
-    weights = PORTFOLIO_WEIGHTS.get(target_portfolio, PORTFOLIO_WEIGHTS["Classic 20s (90/10)"])
+    style_key = "one_fund" if invest_style == "one_fund" else "three_fund"
+    target_key = target_portfolio if target_portfolio in PORTFOLIO_WEIGHTS else "Classic 20s (90/10)"
+    weights = PORTFOLIO_WEIGHTS[target_key]
 
     orders: list[dict] = []
-    if invest_style == "one_fund":
+    if style_key == "one_fund":
         td = TARGET_DATE_FUNDS[broker_key]
         sym = td["symbol"]
         px = prices.get(sym)
-        shares = round(budget / px, 4) if (px and px > 0) else None
+        shares = round(budget_r / px, 4) if (px and px > 0) else None
         orders.append(
             {
                 "symbol": sym,
                 "name": td["name"],
                 "weight_pct": 100.0,
-                "dollars": round(budget, 2),
+                "dollars": budget_r,
                 "live_price": px,
                 "est_shares": shares,
             }
@@ -554,10 +595,10 @@ def calculate_execution_blueprint(
         for idx, sym in enumerate(active_syms):
             w = weights[sym]
             if idx == len(active_syms) - 1:
-                dollars = round(max(0.0, budget - allocated_sum), 2)
+                dollars = round(max(0.0, budget_r - allocated_sum), 2)
             else:
-                dollars = round(budget * w, 2)
-                allocated_sum += dollars
+                dollars = min(round(budget_r * w, 2), round(max(0.0, budget_r - allocated_sum), 2))
+                allocated_sum = round(allocated_sum + dollars, 2)
             px = prices.get(sym)
             shares = round(dollars / px, 4) if (px and px > 0) else None
             orders.append(
@@ -572,10 +613,10 @@ def calculate_execution_blueprint(
             )
 
     return {
-        "monthly_total": round(budget, 2),
+        "monthly_total": budget_r,
         "brokerage_name": TARGET_DATE_FUNDS[broker_key]["broker_name"],
-        "invest_style": invest_style,
-        "target_portfolio": target_portfolio,
+        "invest_style": style_key,
+        "target_portfolio": target_key,
         "accounts": accounts,
         "orders": orders,
     }
@@ -587,10 +628,12 @@ def calculate_rebalance_buys(
     target_portfolio: str,
 ) -> dict:
     """Compute exact buy-only dollar orders to rebalance toward target portfolio weights."""
-    weights = PORTFOLIO_WEIGHTS.get(target_portfolio, PORTFOLIO_WEIGHTS["Classic 20s (90/10)"])
+    target_key = target_portfolio if target_portfolio in PORTFOLIO_WEIGHTS else "Classic 20s (90/10)"
+    weights = PORTFOLIO_WEIGHTS[target_key]
+    safe_holdings = holdings if isinstance(holdings, dict) else {}
     syms = ["VTI", "VXUS", "BND"]
-    cur = {s: max(0.0, float(holdings.get(s, 0.0))) for s in syms}
-    deposit = max(0.0, float(new_deposit))
+    cur = {s: max(0.0, float(safe_holdings.get(s, 0.0) or 0.0)) for s in syms}
+    deposit = round(max(0.0, float(new_deposit)), 2)
     cur_total = sum(cur.values())
     future_total = cur_total + deposit
 
@@ -614,18 +657,34 @@ def calculate_rebalance_buys(
     deficits = {s: max(0.0, future_total * weights[s] - cur[s]) for s in syms}
     total_deficit = sum(deficits.values())
 
-    buys: dict[str, float] = {}
-    if total_deficit > 1e-6:
-        allocated = 0.0
-        for idx, s in enumerate(syms):
-            if idx == len(syms) - 1:
-                buys[s] = round(max(0.0, deposit - allocated), 2)
-            else:
-                b = round(deposit * (deficits[s] / total_deficit), 2)
-                buys[s] = b
-                allocated += b
-    else:
-        buys = {s: round(deposit * weights[s], 2) for s in syms}
+    buys: dict[str, float] = {s: 0.0 for s in syms}
+    if deposit > 0:
+        if total_deficit > 1e-6:
+            alloc_syms = [s for s in syms if deficits[s] > 0]
+            allocated = 0.0
+            for idx, s in enumerate(alloc_syms):
+                if idx == len(alloc_syms) - 1:
+                    buys[s] = round(max(0.0, deposit - allocated), 2)
+                else:
+                    b = min(
+                        round(deposit * (deficits[s] / total_deficit), 2),
+                        round(max(0.0, deposit - allocated), 2),
+                    )
+                    buys[s] = b
+                    allocated = round(allocated + b, 2)
+        else:
+            alloc_syms = [s for s in syms if weights[s] > 0]
+            allocated = 0.0
+            for idx, s in enumerate(alloc_syms):
+                if idx == len(alloc_syms) - 1:
+                    buys[s] = round(max(0.0, deposit - allocated), 2)
+                else:
+                    b = min(
+                        round(deposit * weights[s], 2),
+                        round(max(0.0, deposit - allocated), 2),
+                    )
+                    buys[s] = b
+                    allocated = round(allocated + b, 2)
 
     rows = []
     for s in syms:
@@ -645,4 +704,4 @@ def calculate_rebalance_buys(
         "current_total": round(cur_total, 2),
         "future_total": round(future_total, 2),
         "rows": rows,
-    }
+     }

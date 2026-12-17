@@ -15,9 +15,14 @@ from app import ApiHttpMixin  # noqa: E402
 
 
 class handler(ApiHttpMixin, BaseHTTPRequestHandler):
-    """Handle Vercel serverless /api/* GET, POST, and OPTIONS requests."""
+    """Handle Vercel serverless /api/* GET, HEAD, POST, and OPTIONS requests."""
+
+    def do_HEAD(self) -> None:
+        if self._handle_api_get(head_only=True):
+            return
+        self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND, head_only=True)
 
     def do_GET(self) -> None:
-        if self._handle_api_get():
+        if self._handle_api_get(head_only=False):
             return
         self._send_json({"error": "Not found"}, HTTPStatus.NOT_FOUND)

@@ -108,7 +108,7 @@ def run_simulation(
     print(f"Monthly contribution : ${monthly_contribution:,.0f}/mo (${monthly_contribution * 12:,.0f}/yr)")
     print(f"Time horizon         : {years} years")
     print(f"Assumed inflation    : {inflation_rate * 100:.1f}%/yr")
-    print(f"Total cash put in    : ${total_contributed:,.0f}")
+    print(f"Total nominal cash put in : ${total_contributed:,.0f}")
     print("-" * 78)
     print(
         f"{'Portfolio':<24} {'10th % (Bad)':>14} {'Median (50th)':>15} {'90th % (Good)':>15}"

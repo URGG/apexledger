@@ -1,23 +1,64 @@
 /**
- * Supabase Auth, Postgres RLS sync, and private Paystub Vault helper.
- * Falls back gracefully to local-only mode if offline or unconfigured.
+ * Supabase Auth, transactional Postgres RLS sync, private Paystub Vault helper,
+ * and server OCR capability discovery.
  */
 window.ApexCloud = (() => {
   let client = null;
   let currentUser = null;
+  let serverCapabilities = {
+    macosVision: false,
+    gemini: false,
+    pypdf: true,
+    clientOcrFallback: true,
+    maxUploadBytes: 4 * 1024 * 1024,
+  };
+
+  function getRedirectAuthError() {
+    try {
+      const searchParams = new URLSearchParams(window.location.search || "");
+      const hashStr = (window.location.hash || "").replace(/^#/, "");
+      const hashParams = new URLSearchParams(hashStr);
+      const errDesc =
+        searchParams.get("error_description") ||
+        hashParams.get("error_description") ||
+        searchParams.get("error") ||
+        hashParams.get("error");
+      if (errDesc) {
+        if (window.history?.replaceState) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
+        return errDesc.replace(/\+/g, " ");
+      }
+    } catch (_err) {
+      // Ignore malformed URL params
+    }
+    return null;
+  }
 
   async function init(onAuthChange) {
-    if (!window.supabase || typeof window.supabase.createClient !== "function") {
-      return { configured: false, user: null };
-    }
+    let cfg = null;
     try {
       const res = await fetch("/api/config");
-      if (!res.ok) return { configured: false, user: null };
-      const cfg = await res.json();
-      if (!cfg.supabaseUrl || !cfg.supabasePublishableKey) {
-        return { configured: false, user: null };
+      if (res.ok) {
+        cfg = await res.json();
+        if (cfg?.ocrCapabilities) {
+          serverCapabilities = { ...serverCapabilities, ...cfg.ocrCapabilities };
+        }
       }
+    } catch (_err) {
+      return { configured: false, user: null, capabilities: serverCapabilities };
+    }
 
+    if (
+      !window.supabase ||
+      typeof window.supabase.createClient !== "function" ||
+      !cfg?.supabaseUrl ||
+      !cfg?.supabasePublishableKey
+    ) {
+      return { configured: false, user: null, capabilities: serverCapabilities };
+    }
+
+    try {
       client = window.supabase.createClient(cfg.supabaseUrl, cfg.supabasePublishableKey, {
         auth: {
           persistSession: true,
@@ -36,14 +77,18 @@ window.ApexCloud = (() => {
         }
       });
 
-      return { configured: true, user: currentUser };
+      return { configured: true, user: currentUser, capabilities: serverCapabilities };
     } catch (_err) {
-      return { configured: false, user: null };
+      return { configured: false, user: null, capabilities: serverCapabilities };
     }
   }
 
   function getUser() {
     return currentUser;
+  }
+
+  function getCapabilities() {
+    return serverCapabilities;
   }
 
   function isReady() {
@@ -107,58 +152,32 @@ window.ApexCloud = (() => {
 
   async function saveUserPlan(payload) {
     if (!client || !currentUser) return false;
-    const uid = currentUser.id;
 
-    const profileRow = {
-      user_id: uid,
-      credit_tier: payload.credit_tier,
-      strategy: payload.strategy,
-      extra_debt_pct: payload.extra_debt_pct,
-      extra_income: payload.extra_income,
-      emergency_fund_current: payload.emergency_fund_current,
-      emergency_fund_target: payload.emergency_fund_target,
-      expenses: payload.expenses,
-      investing: payload.investing,
-    };
-
-    const { error: profErr } = await client
-      .from("financial_profiles")
-      .upsert(profileRow, { onConflict: "user_id" });
-    if (profErr) throw profErr;
-
-    const { error: delIncErr } = await client.from("income_sources").delete().eq("user_id", uid);
-    if (delIncErr) throw delIncErr;
-
-    if (payload.incomes.length) {
-      const incRows = payload.incomes.map((inc, idx) => ({
-        user_id: uid,
+    const { error } = await client.rpc("save_apexledger_plan", {
+      p_credit_tier: payload.credit_tier || "fair",
+      p_strategy: payload.strategy || "avalanche",
+      p_extra_debt_pct: Number(payload.extra_debt_pct ?? 85),
+      p_extra_income: Number(payload.extra_income ?? 0),
+      p_emergency_fund_current: Number(payload.emergency_fund_current ?? 0),
+      p_emergency_fund_target: Number(payload.emergency_fund_target ?? 1500),
+      p_expenses: payload.expenses || {},
+      p_investing: payload.investing || {},
+      p_incomes: (payload.incomes || []).map((inc) => ({
         label: inc.label || "Paystub",
         paystub_net: Number(inc.paystub_net || 0),
         frequency: inc.frequency || "biweekly",
-        sort_order: idx,
-      }));
-      const { error: insIncErr } = await client.from("income_sources").insert(incRows);
-      if (insIncErr) throw insIncErr;
-    }
-
-    const { error: delDebtErr } = await client.from("debts").delete().eq("user_id", uid);
-    if (delDebtErr) throw delDebtErr;
-
-    if (payload.debts.length) {
-      const debtRows = payload.debts.map((d, idx) => ({
-        user_id: uid,
+      })),
+      p_debts: (payload.debts || []).map((d) => ({
         category: d.category || "other",
         name: d.name || "Debt",
         balance: Number(d.balance || 0),
         apr: Number(d.apr || 0),
         min_payment: Number(d.min_payment || 0),
         credit_limit: Number(d.credit_limit || 0),
-        sort_order: idx,
-      }));
-      const { error: insDebtErr } = await client.from("debts").insert(debtRows);
-      if (insDebtErr) throw insDebtErr;
-    }
+      })),
+    });
 
+    if (error) throw error;
     return true;
   }
 
@@ -168,7 +187,10 @@ window.ApexCloud = (() => {
     let storagePath = null;
 
     if (archiveFile && file) {
-      const safeName = (file.name || "paystub.pdf").replace(/[^a-zA-Z0-9._-]/g, "_");
+      if (file.size > 10 * 1024 * 1024) {
+        throw new Error("Archived file exceeds 10 MB Supabase Vault limit.");
+      }
+      const safeName = (file.name || "paystub.pdf").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80);
       const path = `${uid}/${Date.now()}_${safeName}`;
       const { error: upErr } = await client.storage.from("paystubs").upload(path, file, {
         upsert: false,
@@ -180,8 +202,8 @@ window.ApexCloud = (() => {
 
     const { error } = await client.from("paystub_scans").insert({
       user_id: uid,
-      file_name: file?.name || "paystub",
-      employer_label: parsed.employer || null,
+      file_name: (file?.name || "paystub").slice(0, 120),
+      employer_label: parsed.employer ? String(parsed.employer).slice(0, 80) : null,
       detected_net_pay: parsed.net_pay,
       detected_gross_pay: parsed.gross_pay,
       detected_frequency: parsed.frequency,
@@ -194,6 +216,8 @@ window.ApexCloud = (() => {
   return {
     init,
     getUser,
+    getCapabilities,
+    getRedirectAuthError,
     isReady,
     signInPassword,
     signUpPassword,
