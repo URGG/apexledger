@@ -6,4 +6,6 @@ tools/paystub_ocr
 .venv/
 venv/
 cache/
+frontend/node_modules/
+frontend/.vite/
 

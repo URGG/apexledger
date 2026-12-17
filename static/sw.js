@@ -1,10 +1,6 @@
-const CACHE_NAME = "apexledger-shell-v5";
+const CACHE_NAME = "apexledger-shell-v6";
 const SHELL_ASSETS = [
   "/",
-  "/styles.css",
-  "/charts.js",
-  "/supabase_sync.js",
-  "/app.js",
   "/manifest.webmanifest",
   "/icon.svg",
   "/icon-192.png",

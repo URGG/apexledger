@@ -1,6 +1,6 @@
 # ApexLedger — Adaptive Cash Flow, Debt, Credit & Retirement Planner
 
-A beginner-friendly, dark-mode personal finance terminal and mobile-first Progressive Web App (PWA) for organizing paystub income, accelerating debt payoff, building credit, and modeling long-term index portfolio growth.
+A beginner-friendly personal finance terminal and mobile-first Progressive Web App (PWA) with a **React + TypeScript + Vite** frontend (`frontend/`) and a **Python** API backend (`app.py`, `api/index.py`) for organizing paystub income, accelerating debt payoff, building credit, and modeling long-term index portfolio growth.
 
 ## Features
 - **Mobile-First PWA:** Installable on iOS/Android/Desktop (`manifest.webmanifest` + service worker) with camera and PDF upload support.
@@ -18,7 +18,12 @@ A beginner-friendly, dark-mode personal finance terminal and mobile-first Progre
    cp .env.example .env
    ```
 2. Apply the SQL schema in `supabase/migrations/20261210000001_initial_apexledger_schema.sql` to your Supabase project.
-3. Start the server (Python 3.10+, zero required third-party Python dependencies):
+3. Build or develop the React frontend (`frontend/`):
+   ```bash
+   cd frontend && npm install && npm run build
+   ```
+   *(Or run `npm run dev` inside `frontend/` with the Python backend running on port `8765` for Vite hot-reload.)*
+4. Start the server (Python 3.10+, serves `static/` and `/api/*`):
    ```bash
    python3 app.py
    ```
@@ -26,15 +31,14 @@ A beginner-friendly, dark-mode personal finance terminal and mobile-first Progre
    ```bash
    python3 app.py --host 0.0.0.0 --port 8765
    ```
-4. Open `http://127.0.0.1:8765` in your browser.
+5. Open `http://127.0.0.1:8765` in your browser.
 
-## Deploy with Render (Python API) + Vercel (Frontend & PWA)
-1. **Render Backend (`render.yaml`):**
+## Deploy with Render (Python API) + Vercel (React Frontend & API)
+1. **Render (`render.yaml`):**
    - In Render Dashboard, choose **New → Blueprint** and connect `URGG/apexledger`.
    - Set environment variables: `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, and optionally `GEMINI_API_KEY` (for cloud image OCR on Linux).
-2. **Vercel Frontend (`vercel.json`):**
-   - Import `URGG/apexledger` in Vercel (`Output Directory: static` is already configured).
-   - If your Render URL differs from `https://apexledger-api.onrender.com`, update the `destination` in `vercel.json`.
+2. **Vercel (`vercel.json`):**
+   - Import `URGG/apexledger` in Vercel (`buildCommand` builds `frontend/` into `static/`, and `api/index.py` handles `/api/*`).
 
 ## CLI Portfolio Simulator Only
 ```bash

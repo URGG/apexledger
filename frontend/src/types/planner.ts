@@ -1,0 +1,336 @@
+export type PayFrequency = "weekly" | "biweekly" | "semimonthly" | "monthly";
+export type DebtCategory = "credit_card" | "auto" | "student" | "personal" | "other";
+export type CreditTier = "none" | "building" | "fair" | "good" | "excellent";
+export type PayoffStrategy = "avalanche" | "snowball";
+export type BrokerageId = "fidelity" | "vanguard" | "schwab";
+export type InvestStyle = "three_fund" | "one_fund";
+export type TargetPortfolio = "All-Stock Growth" | "Classic 20s (90/10)" | "Balanced Growth (80/20)";
+export type MainViewId = "cashflow" | "execute" | "markets" | "forecast";
+export type DollarsMode = "real" | "nominal";
+export type LearnView = "howto" | "glossary";
+export type AuthMode = "signin" | "signup" | "magic";
+
+export interface IncomeSource {
+  label: string;
+  paystub_net: number;
+  frequency: PayFrequency;
+}
+
+export interface Expenses {
+  rent: number;
+  utilities: number;
+  groceries: number;
+  transport: number;
+  other: number;
+}
+
+export interface DebtItem {
+  category: DebtCategory;
+  name: string;
+  balance: number;
+  apr: number;
+  min_payment: number;
+  credit_limit: number;
+}
+
+export interface Holdings {
+  VTI: number;
+  VXUS: number;
+  BND: number;
+}
+
+export interface ExecutionConfig {
+  brokerage: BrokerageId;
+  invest_style: InvestStyle;
+  target_portfolio: TargetPortfolio;
+  has_401k_match: boolean;
+  match_monthly_cap: number;
+  holdings: Holdings;
+  rebalance_deposit: number;
+  checklist: Record<string, boolean>;
+}
+
+export interface InvestingConfig {
+  initial: number;
+  monthly_invest: number;
+  years: number;
+  roll_freed_debt: boolean;
+  adjust_contrib_for_inflation: boolean;
+  inflation: number;
+  execution: ExecutionConfig;
+}
+
+export interface PlanState {
+  incomes: IncomeSource[];
+  extra_income: number;
+  expenses: Expenses;
+  debts: DebtItem[];
+  credit_tier: CreditTier;
+  strategy: PayoffStrategy;
+  extra_debt_pct: number;
+  emergency_fund_current: number;
+  emergency_fund_target: number;
+  investing: InvestingConfig;
+}
+
+export interface CashflowBreakdown {
+  rent: number;
+  bills_and_living: number;
+  debt_minimums: number;
+  debt_accelerated: number;
+  investing_now: number;
+  remaining_buffer: number;
+}
+
+export interface PayoffOrderItem {
+  name: string;
+  category: string;
+  apr: number;
+  payoff_month: number | null;
+  remaining_balance?: number;
+  interest_paid: number;
+}
+
+export interface DebtTimelinePoint {
+  month: number;
+  remaining_balance: number;
+}
+
+export interface GuidanceActionStep {
+  priority: string;
+  tone: string;
+  title: string;
+  detail: string;
+}
+
+export interface CreditTip {
+  tag: string;
+  tone: string;
+  title: string;
+  detail: string;
+}
+
+export interface ExecutionAccount {
+  bucket: string;
+  monthly_dollars: number;
+  annual_limit: number | null;
+  why: string;
+}
+
+export interface ExecutionOrder {
+  symbol: string;
+  name: string;
+  weight_pct: number;
+  dollars: number;
+  live_price: number | null;
+  est_shares: number | null;
+}
+
+export interface RebalanceRow {
+  symbol: string;
+  current_dollars: number;
+  current_pct: number;
+  target_pct: number;
+  buy_dollars: number;
+  post_pct: number;
+}
+
+export interface WealthCurvePoint {
+  year: number;
+  p10: number;
+  value: number;
+  p90: number;
+  p10_nominal?: number;
+  value_nominal?: number;
+  p90_nominal?: number;
+}
+
+export interface PortfolioProjection {
+  name: string;
+  allocation: string;
+  p10_real: number;
+  p50_real: number;
+  p90_real: number;
+  p10_nominal?: number;
+  p50_nominal: number;
+  p90_nominal?: number;
+  curve: WealthCurvePoint[];
+}
+
+export interface PlanResponse {
+  cashflow: {
+    monthly_income: number;
+    monthly_expenses: number;
+    total_min_payments: number;
+    free_cash_flow: number;
+    extra_for_debt: number;
+    unallocated_buffer: number;
+    post_debt_invest_capacity: number;
+    emergency_gap: number;
+    emergency_months: number;
+    breakdown: CashflowBreakdown;
+  };
+  credit: {
+    card_count: number;
+    total_card_balance: number;
+    total_credit_limit: number;
+    utilization_pct: number | null;
+    paydown_for_30_pct: number;
+    paydown_for_10_pct: number;
+  };
+  debt_plan: {
+    total_debt: number;
+    high_interest_debt: number;
+    months: number;
+    total_interest: number;
+    min_only_months: number;
+    min_only_interest: number;
+    min_only_capped?: boolean;
+    interest_saved: number;
+    months_saved: number;
+    payoff_order: PayoffOrderItem[];
+    timeline: DebtTimelinePoint[];
+    min_only_timeline: DebtTimelinePoint[];
+    high_interest_months: number;
+    underfunded_debts: string[];
+  };
+  guidance: {
+    needs_pct: number;
+    recommended_full_ef: number;
+    action_steps: GuidanceActionStep[];
+    credit_tips: CreditTip[];
+  };
+  execution: {
+    monthly_total: number;
+    brokerage_name: string;
+    invest_style: InvestStyle;
+    target_portfolio: string;
+    accounts: ExecutionAccount[];
+    orders: ExecutionOrder[];
+  };
+  rebalance: {
+    current_total: number;
+    future_total: number;
+    rows: RebalanceRow[];
+  };
+  investing: {
+    initial: number;
+    phase1_monthly: number;
+    phase2_monthly: number;
+    switch_month: number;
+    years: number;
+    adjust_contrib_for_inflation: boolean;
+    total_contributed: number;
+    total_contributed_nominal?: number;
+    inflation_rate?: number;
+    portfolios: PortfolioProjection[];
+  };
+}
+
+export interface MarketPoint {
+  t: number;
+  date: string;
+  price: number;
+  adj: number;
+}
+
+export interface AssetMetrics {
+  cagr: number;
+  ann_vol: number;
+  sharpe: number;
+  max_drawdown: number;
+  ret_1m: number | null;
+  ret_3m: number | null;
+  ret_6m: number | null;
+  ret_1y: number | null;
+  ret_5y: number | null;
+  ret_all: number;
+}
+
+export interface MarketAsset {
+  symbol: string;
+  name: string;
+  role: string;
+  expense: string;
+  latest_price: number;
+  points: MarketPoint[];
+  metrics: AssetMetrics;
+}
+
+export interface NNRanking {
+  rank: number;
+  symbol: string;
+  name: string;
+  role: string;
+  price: number;
+  expense: string;
+  nn_score: number;
+  pred_risk_adj_13w: number;
+  mom_13w_pct: number;
+  mom_52w_pct: number;
+  vol_52w_pct: number;
+  drawdown_52w_pct: number;
+  cagr_pct: number;
+  sharpe: number;
+}
+
+export interface MarketPayload {
+  source: string;
+  fetched_at: string | null;
+  fetched_epoch: number;
+  status: string;
+  assets: Record<string, MarketAsset>;
+  portfolio_backtests: Array<{
+    name: string;
+    years_tested: number;
+    growth_of_10k: number;
+    cagr: number;
+    ann_vol: number;
+    sharpe: number;
+    max_drawdown: number;
+  }>;
+  nn?: {
+    available: boolean;
+    reason?: string;
+    architecture?: string;
+    methodology_note?: string;
+    validation?: {
+      train_samples: number;
+      test_samples: number;
+      train_end_date: string;
+      test_start_date: string;
+      test_end_date: string;
+      purge_gap_weeks: number;
+      oos_directional_accuracy_pct: number;
+      oos_mae_sharpe_units: number;
+      oos_top_pick_avg_13w_pct: number;
+      oos_equal_weight_avg_13w_pct: number;
+    };
+    rankings?: NNRanking[];
+  };
+}
+
+export interface OcrCapabilities {
+  macosVision: boolean;
+  gemini: boolean;
+  pypdf: boolean;
+  clientOcrFallback: boolean;
+  maxUploadBytes: number;
+}
+
+export interface ParsedPaystubResult {
+  employer: string | null;
+  net_pay: number | null;
+  gross_pay: number | null;
+  frequency: PayFrequency | null;
+  confidence: string;
+  engine: string;
+  warning?: string;
+}
+
+export interface SelectOption<T extends string = string> {
+  value: T;
+  label: string;
+  pillLabel?: string;
+  desc: string;
+}

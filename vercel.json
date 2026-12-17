@@ -1,9 +1,10 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npm --prefix frontend ci && npm --prefix frontend run build",
   "outputDirectory": "static",
   "functions": {
     "api/**/*.py": {
-      "excludeFiles": "{tests/**,static/**,tools/**,cache/**,supabase/**}"
+      "excludeFiles": "{tests/**,static/**,tools/**,cache/**,supabase/**,frontend/**}"
     }
   },
   "headers": [
