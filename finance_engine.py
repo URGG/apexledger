@@ -54,22 +54,15 @@ def calculate_total_monthly_income(
 def analyze_credit_cards(debts: list[DebtItem]) -> dict:
     """Compute revolving credit card balances, limits, and utilization metrics."""
     cards = [d for d in debts if d.category == "credit_card" and (d.balance > 0 or d.credit_limit > 0)]
-    total_card_balance = sum(max(0.0, d.balance) for d in cards)
-    cards_with_limits = [d for d in cards if d.credit_limit > 0]
-    total_limit = sum(d.credit_limit for d in cards_with_limits)
-    measured_balance = sum(max(0.0, d.balance) for d in cards_with_limits)
-
-    utilization_pct = (measured_balance / total_limit * 100.0) if total_limit > 0 else None
-    to_under_30 = max(0.0, measured_balance - total_limit * 0.29) if total_limit > 0 else 0.0
-    to_under_10 = max(0.0, measured_balance - total_limit * 0.09) if total_limit > 0 else 0.0
-
+    total_limit = sum(d.credit_limit for d in cards if d.credit_limit > 0)
+    measured_bal = sum(max(0.0, d.balance) for d in cards if d.credit_limit > 0)
     return {
         "card_count": len(cards),
-        "total_card_balance": round(total_card_balance, 2),
+        "total_card_balance": round(sum(max(0.0, d.balance) for d in cards), 2),
         "total_credit_limit": round(total_limit, 2),
-        "utilization_pct": round(utilization_pct, 1) if utilization_pct is not None else None,
-        "paydown_for_30_pct": round(to_under_30, 0),
-        "paydown_for_10_pct": round(to_under_10, 0),
+        "utilization_pct": round(measured_bal / total_limit * 100.0, 1) if total_limit > 0 else None,
+        "paydown_for_30_pct": round(max(0.0, measured_bal - total_limit * 0.29), 0) if total_limit > 0 else 0.0,
+        "paydown_for_10_pct": round(max(0.0, measured_bal - total_limit * 0.09), 0) if total_limit > 0 else 0.0,
     }
 
 
@@ -113,12 +106,10 @@ def simulate_debt_payoff(
             "underfunded_debts": [],
         }
 
-    # Check if positive monthly interest exceeds/equals minimum payment (negative/zero amortization)
     underfunded = [
         d["name"]
         for d in active_debts
-        if (d["balance"] * (d["apr"] / 100.0 / 12.0)) > 0.0
-        and d["min_payment"] <= (d["balance"] * (d["apr"] / 100.0 / 12.0))
+        if d["apr"] > 0.0 and d["min_payment"] <= d["balance"] * (d["apr"] / 100.0 / 12.0)
     ]
 
     def run_sim(extra_budget: float, roll_minimums: bool = True) -> tuple[int, float, list[dict], list[dict], int, bool]:
@@ -130,6 +121,21 @@ def simulate_debt_payoff(
         payoff_order: list[dict] = []
         high_interest_months = 0
         hit_cap = False
+
+        def mark_paid(d: dict, paid_month: int | None) -> None:
+            entry = {
+                "name": d["name"],
+                "category": d["category"],
+                "apr": d["apr"],
+                "payoff_month": paid_month,
+                "interest_paid": round(d["interest_paid"], 2),
+            }
+            if paid_month is None:
+                entry["remaining_balance"] = round(d["balance"], 2)
+            else:
+                d["balance"] = 0.0
+                d["payoff_month"] = paid_month
+            payoff_order.append(entry)
 
         while any(d["balance"] > 0.01 for d in items) and month < max_months:
             month += 1
@@ -161,17 +167,7 @@ def simulate_debt_payoff(
                 if d["balance"] <= 0.01:
                     if roll_minimums:
                         pool += d["min_payment"] - payment
-                    d["balance"] = 0.0
-                    d["payoff_month"] = month
-                    payoff_order.append(
-                        {
-                            "name": d["name"],
-                            "category": d["category"],
-                            "apr": d["apr"],
-                            "payoff_month": month,
-                            "interest_paid": round(d["interest_paid"], 2),
-                        }
-                    )
+                    mark_paid(d, month)
 
             # 3. Apply extra pool by chosen strategy
             remaining = [d for d in items if d["balance"] > 0.01]
@@ -187,17 +183,7 @@ def simulate_debt_payoff(
                 d["balance"] -= extra_pay
                 pool -= extra_pay
                 if d["balance"] <= 0.01:
-                    d["balance"] = 0.0
-                    d["payoff_month"] = month
-                    payoff_order.append(
-                        {
-                            "name": d["name"],
-                            "category": d["category"],
-                            "apr": d["apr"],
-                            "payoff_month": month,
-                            "interest_paid": round(d["interest_paid"], 2),
-                        }
-                    )
+                    mark_paid(d, month)
 
             total_bal = sum(d["balance"] for d in items)
             if month <= 12 or month % 3 == 0 or total_bal <= 0.01 or month == max_months:
@@ -207,16 +193,7 @@ def simulate_debt_payoff(
         for d in items:
             if d["balance"] > 0.01:
                 hit_cap = True
-                payoff_order.append(
-                    {
-                        "name": d["name"],
-                        "category": d["category"],
-                        "apr": d["apr"],
-                        "payoff_month": None,
-                        "remaining_balance": round(d["balance"], 2),
-                        "interest_paid": round(d["interest_paid"], 2),
-                    }
-                )
+                mark_paid(d, None)
 
         return month, total_interest, payoff_order, timeline, high_interest_months, hit_cap
 
@@ -497,6 +474,28 @@ TARGET_DATE_FUNDS: dict[str, dict[str, str]] = {
 }
 
 
+def _allocate_dollars(total: float, shares: dict[str, float]) -> dict[str, float]:
+    """Allocate rounded dollar amounts across positive weights so totals match to the penny."""
+    out = {sym: 0.0 for sym in shares}
+    budget = round(max(0.0, total), 2)
+    active = [(sym, w) for sym, w in shares.items() if w > 0]
+    weight_sum = sum(w for _, w in active)
+    if budget <= 0 or weight_sum <= 0:
+        return out
+
+    allocated = 0.0
+    for idx, (sym, w) in enumerate(active):
+        remaining = round(max(0.0, budget - allocated), 2)
+        if idx == len(active) - 1:
+            out[sym] = remaining
+        else:
+            ratio = w if abs(weight_sum - 1.0) < 1e-12 else (w / weight_sum)
+            part = min(round(budget * ratio, 2), remaining)
+            out[sym] = part
+            allocated = round(allocated + part, 2)
+    return out
+
+
 def calculate_execution_blueprint(
     monthly_invest: float,
     has_401k_match: bool,
@@ -590,17 +589,12 @@ def calculate_execution_blueprint(
             "VXUS": "Vanguard Total International ETF",
             "BND": "Vanguard Total US Bond ETF",
         }
-        active_syms = [s for s, w in weights.items() if w > 0]
-        allocated_sum = 0.0
-        for idx, sym in enumerate(active_syms):
-            w = weights[sym]
-            if idx == len(active_syms) - 1:
-                dollars = round(max(0.0, budget_r - allocated_sum), 2)
-            else:
-                dollars = min(round(budget_r * w, 2), round(max(0.0, budget_r - allocated_sum), 2))
-                allocated_sum = round(allocated_sum + dollars, 2)
+        alloc = _allocate_dollars(budget_r, weights)
+        for sym, w in weights.items():
+            if w <= 0:
+                continue
+            dollars = alloc[sym]
             px = prices.get(sym)
-            shares = round(dollars / px, 4) if (px and px > 0) else None
             orders.append(
                 {
                     "symbol": sym,
@@ -608,7 +602,7 @@ def calculate_execution_blueprint(
                     "weight_pct": round(w * 100.0, 1),
                     "dollars": dollars,
                     "live_price": px,
-                    "est_shares": shares,
+                    "est_shares": round(dollars / px, 4) if (px and px > 0) else None,
                 }
             )
 
@@ -655,53 +649,23 @@ def calculate_rebalance_buys(
         }
 
     deficits = {s: max(0.0, future_total * weights[s] - cur[s]) for s in syms}
-    total_deficit = sum(deficits.values())
+    shares = deficits if sum(deficits.values()) > 1e-6 else weights
+    buys = _allocate_dollars(deposit, shares)
 
-    buys: dict[str, float] = {s: 0.0 for s in syms}
-    if deposit > 0:
-        if total_deficit > 1e-6:
-            alloc_syms = [s for s in syms if deficits[s] > 0]
-            allocated = 0.0
-            for idx, s in enumerate(alloc_syms):
-                if idx == len(alloc_syms) - 1:
-                    buys[s] = round(max(0.0, deposit - allocated), 2)
-                else:
-                    b = min(
-                        round(deposit * (deficits[s] / total_deficit), 2),
-                        round(max(0.0, deposit - allocated), 2),
-                    )
-                    buys[s] = b
-                    allocated = round(allocated + b, 2)
-        else:
-            alloc_syms = [s for s in syms if weights[s] > 0]
-            allocated = 0.0
-            for idx, s in enumerate(alloc_syms):
-                if idx == len(alloc_syms) - 1:
-                    buys[s] = round(max(0.0, deposit - allocated), 2)
-                else:
-                    b = min(
-                        round(deposit * weights[s], 2),
-                        round(max(0.0, deposit - allocated), 2),
-                    )
-                    buys[s] = b
-                    allocated = round(allocated + b, 2)
-
-    rows = []
-    for s in syms:
-        post_val = cur[s] + buys[s]
-        rows.append(
-            {
-                "symbol": s,
-                "current_dollars": round(cur[s], 2),
-                "current_pct": round((cur[s] / cur_total * 100.0) if cur_total > 0 else 0.0, 1),
-                "target_pct": round(weights[s] * 100.0, 1),
-                "buy_dollars": buys[s],
-                "post_pct": round((post_val / future_total) * 100.0, 1),
-            }
-        )
+    rows = [
+        {
+            "symbol": s,
+            "current_dollars": round(cur[s], 2),
+            "current_pct": round((cur[s] / cur_total * 100.0) if cur_total > 0 else 0.0, 1),
+            "target_pct": round(weights[s] * 100.0, 1),
+            "buy_dollars": buys[s],
+            "post_pct": round(((cur[s] + buys[s]) / future_total) * 100.0, 1),
+        }
+        for s in syms
+    ]
 
     return {
         "current_total": round(cur_total, 2),
         "future_total": round(future_total, 2),
         "rows": rows,
-     }
+    }
