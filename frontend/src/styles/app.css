@@ -106,7 +106,8 @@ body {
   color: var(--warn);
 }
 
-.is-hidden {
+.is-hidden,
+[hidden] {
   display: none !important;
 }
 
@@ -2090,6 +2091,10 @@ details.audit-drawer summary {
 /* ============================================================
    Auth Modal
    ============================================================ */
+
+.auth-backdrop[hidden] {
+  display: none;
+}
 
 .auth-backdrop {
   position: fixed;
