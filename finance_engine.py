@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import Literal
 
@@ -668,4 +669,216 @@ def calculate_rebalance_buys(
         "current_total": round(cur_total, 2),
         "future_total": round(future_total, 2),
         "rows": rows,
+    }
+
+
+def _project_deterministic(
+    initial: float,
+    phase1_monthly: float,
+    phase2_monthly: float,
+    switch_month: int,
+    years: int,
+    annual_return: float,
+    annual_volatility: float,
+    inflation_rate: float,
+    adjust_contrib_for_inflation: bool,
+    fee_drag: float = 0.0,
+    delay_years: int = 0,
+) -> tuple[float, float]:
+    """Deterministically compound expected median-drift balance over horizon."""
+    months = years * 12
+    delay_months = max(0, delay_years * 12)
+    net_ret = annual_return - fee_drag
+    monthly_factor = math.exp((net_ret - 0.5 * annual_volatility**2) / 12.0)
+
+    balance = initial if delay_months == 0 else 0.0
+    for m in range(1, months + 1):
+        if m <= delay_months:
+            continue
+        if m == delay_months + 1 and delay_months > 0:
+            balance = initial * (((1.0 + inflation_rate) ** (delay_months / 12.0)) if adjust_contrib_for_inflation else 1.0)
+        eff_m = m - delay_months if delay_months > 0 else m
+        base = phase1_monthly if eff_m <= switch_month else phase2_monthly
+        contrib = base * ((1.0 + inflation_rate) ** (m / 12.0)) if adjust_contrib_for_inflation else base
+        balance = balance * monthly_factor + contrib
+
+    infl_final = (1.0 + inflation_rate) ** years
+    return round(balance / infl_final, 0), round(balance, 0)
+
+
+def compute_wealth_insights(
+    initial: float,
+    phase1_monthly: float,
+    phase2_monthly: float,
+    switch_month: int,
+    years: int,
+    annual_return: float,
+    annual_volatility: float,
+    inflation_rate: float,
+    adjust_contrib_for_inflation: bool,
+) -> dict:
+    """Compute 0.05% vs 0.75% fee drag savings and cost-of-waiting comparison."""
+    low_real, low_nom = _project_deterministic(
+        initial, phase1_monthly, phase2_monthly, switch_month, years,
+        annual_return, annual_volatility, inflation_rate, adjust_contrib_for_inflation,
+        fee_drag=0.0005,
+    )
+    high_real, high_nom = _project_deterministic(
+        initial, phase1_monthly, phase2_monthly, switch_month, years,
+        annual_return, annual_volatility, inflation_rate, adjust_contrib_for_inflation,
+        fee_drag=0.0075,
+    )
+
+    waiting = []
+    for delay in (0, 5, 10):
+        if delay > 0 and delay >= years:
+            continue
+        real_v, nom_v = _project_deterministic(
+            initial, phase1_monthly, phase2_monthly, switch_month, years,
+            annual_return, annual_volatility, inflation_rate, adjust_contrib_for_inflation,
+            fee_drag=0.0005, delay_years=delay,
+        )
+        waiting.append({"delay_years": delay, "final_real": real_v, "final_nominal": nom_v})
+
+    return {
+        "fee_comparison": {
+            "low_fee_pct": 0.05,
+            "high_fee_pct": 0.75,
+            "low_fee_real": low_real,
+            "high_fee_real": high_real,
+            "low_fee_nominal": low_nom,
+            "high_fee_nominal": high_nom,
+            "fee_savings_real": max(0.0, round(low_real - high_real, 0)),
+            "fee_savings_nominal": max(0.0, round(low_nom - high_nom, 0)),
+        },
+        "cost_of_waiting": waiting,
+    }
+
+
+def evaluate_debt_vs_invest(debts: list[DebtItem]) -> list[dict]:
+    """Compare each active debt APR against ~8.4% historical blended index returns."""
+    decisions: list[dict] = []
+    for d in sorted((x for x in debts if x.balance > 0.01), key=lambda x: -x.apr):
+        apr = max(0.0, float(d.apr))
+        if apr >= 10.0:
+            verdict, tone = "Pay Aggressively First", "danger"
+            reason = f"{apr:.1f}% guaranteed after-tax return beats stock market averages — prioritize right after any 401(k) match."
+        elif apr > 7.0:
+            verdict, tone = "Priority Paydown", "warn"
+            reason = f"{apr:.1f}% risk-free rate rivals long-run stock returns with zero volatility."
+        else:
+            verdict, tone = "Invest Alongside Minimums", "good"
+            reason = f"At {apr:.1f}% APR, diversified index investing (~8.4% nominal long-run avg) usually outgrows this loan."
+        decisions.append(
+            {
+                "name": (d.name.strip() or "Debt")[:60],
+                "category": d.category,
+                "balance": round(d.balance, 2),
+                "apr": round(apr, 2),
+                "monthly_interest": round(d.balance * (apr / 100.0 / 12.0), 2),
+                "verdict": verdict,
+                "tone": tone,
+                "reason": reason,
+            }
+        )
+    return decisions
+
+
+def compute_financial_health(
+    monthly_income: float,
+    monthly_expenses: float,
+    total_min_payments: float,
+    free_cash_flow: float,
+    extra_for_debt: float,
+    investing_now: float,
+    emergency_current: float,
+    emergency_target: float,
+    debt_plan: dict,
+    credit_info: dict,
+    credit_tier: CreditTier,
+) -> dict:
+    """Compute transparent 0-100 financial wellness score and 50/30/20 allocation mix."""
+    if monthly_income <= 0:
+        return {
+            "score": 0,
+            "label": "Setup Needed",
+            "tone": "warn",
+            "months_runway": 0.0,
+            "next_boost": "Enter at least one net paycheck to calculate your financial health score.",
+            "pillars": [
+                {"name": "Cashflow Margin", "score": 0, "max": 25},
+                {"name": "Emergency Runway", "score": 0, "max": 25},
+                {"name": "Debt Burden", "score": 0, "max": 25},
+                {"name": "Credit & Investing", "score": 0, "max": 25},
+            ],
+            "budget_50_30_20": {"needs_pct": 0.0, "wealth_pct": 0.0, "flex_pct": 0.0},
+        }
+
+    fixed_needs = monthly_expenses + total_min_payments
+    needs_ratio = fixed_needs / monthly_income
+    margin_score = max(0, min(25, round((1.0 - max(0.0, needs_ratio - 0.50) / 0.50) * 25))) if needs_ratio < 1.0 else 0
+
+    runway = round(emergency_current / monthly_expenses, 1) if monthly_expenses > 0 else (3.0 if emergency_current >= emergency_target else 0.0)
+    ef_score = min(25, max(0, round((runway / 3.0) * 25)))
+
+    high_debt = debt_plan["high_interest_debt"]
+    total_debt = debt_plan["total_debt"]
+    if total_debt <= 0:
+        debt_score = 25
+    elif debt_plan["underfunded_debts"]:
+        debt_score = 4
+    elif high_debt > 0:
+        drag = min(1.0, high_debt / max(monthly_income * 3.0, 1.0))
+        debt_score = max(6, round(16 - drag * 8))
+    else:
+        dti_yrs = total_debt / max(monthly_income * 12.0, 1.0)
+        debt_score = max(14, min(23, round(23 - dti_yrs * 5)))
+
+    util = credit_info.get("utilization_pct")
+    if util is not None:
+        credit_sub = 15 if util < 10.0 else (11 if util < 30.0 else 4)
+    else:
+        credit_sub = {"excellent": 15, "good": 13, "fair": 10, "building": 7, "none": 5}.get(credit_tier, 8)
+    wealth_ratio = (extra_for_debt + investing_now) / monthly_income
+    vel_sub = min(10, max(0, round((wealth_ratio / 0.20) * 10)))
+    credit_vel_score = credit_sub + vel_sub
+
+    total_score = margin_score + ef_score + debt_score + credit_vel_score
+    label, tone = (
+        ("Strong", "good") if total_score >= 80 else
+        ("Healthy", "good") if total_score >= 65 else
+        ("Building", "info") if total_score >= 45 else
+        ("Focus Needed", "warn")
+    )
+
+    if free_cash_flow <= 0:
+        boost = "Close your monthly deficit first so fixed essentials + debt minimums stay under net pay."
+    elif ef_score < 18:
+        boost = f"Grow emergency savings to 3 months of expenses (~${round(monthly_expenses * 3):,}) to boost your safety score."
+    elif util is not None and util >= 10.0:
+        boost = f"Pay ${credit_info['paydown_for_10_pct']:,.0f} toward credit cards to get under 10% utilization."
+    elif high_debt > 0:
+        boost = f"Clear your ${high_debt:,.0f} of >7% APR debt to eliminate high-interest drag."
+    elif wealth_ratio < 0.20:
+        boost = "Aim 20%+ of take-home pay toward debt acceleration + index investing."
+    else:
+        boost = "All 4 financial pillars look strong — keep your automated payday contributions running."
+
+    needs_pct = round(min(100.0, needs_ratio * 100.0), 1)
+    wealth_pct = round(max(0.0, min(100.0 - needs_pct, wealth_ratio * 100.0)), 1)
+    flex_pct = round(max(0.0, 100.0 - needs_pct - wealth_pct), 1)
+
+    return {
+        "score": total_score,
+        "label": label,
+        "tone": tone,
+        "months_runway": runway,
+        "next_boost": boost,
+        "pillars": [
+            {"name": "Cashflow Margin", "score": margin_score, "max": 25},
+            {"name": "Emergency Runway", "score": ef_score, "max": 25},
+            {"name": "Debt Burden", "score": debt_score, "max": 25},
+            {"name": "Credit & Investing", "score": credit_vel_score, "max": 25},
+        ],
+        "budget_50_30_20": {"needs_pct": needs_pct, "wealth_pct": wealth_pct, "flex_pct": flex_pct},
     }

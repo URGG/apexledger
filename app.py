@@ -23,6 +23,9 @@ from finance_engine import (
     calculate_execution_blueprint,
     calculate_rebalance_buys,
     calculate_total_monthly_income,
+    compute_financial_health,
+    compute_wealth_insights,
+    evaluate_debt_vs_invest,
     generate_adaptive_guidance,
     simulate_debt_payoff,
 )
@@ -430,27 +433,95 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
         adjust_contrib_for_inflation=adjust_contrib_for_inflation,
     )
 
-    # Track contributions in both today's purchasing power and future nominal dollars
-    if adjust_contrib_for_inflation:
-        total_contributed = (
-            initial_invest
-            + phase1_monthly * switch_month
-            + phase2_monthly * max(0, years * 12 - switch_month)
+    # Track contributions cleanly across every month so totals and milestones match
+    def _contrib_at_month(m: int) -> float:
+        return phase1_monthly if m <= switch_month else phase2_monthly
+
+    cum_real_by_year: dict[int, float] = {0: initial_invest}
+    cum_nom_by_year: dict[int, float] = {0: initial_invest}
+    run_real = initial_invest
+    run_nom = initial_invest
+    for m in range(1, years * 12 + 1):
+        base_c = _contrib_at_month(m)
+        inf_m = (1.0 + inflation) ** (m / 12.0)
+        if adjust_contrib_for_inflation:
+            run_real += base_c
+            run_nom += base_c * inf_m
+        else:
+            run_real += base_c / inf_m
+            run_nom += base_c
+        if m % 12 == 0:
+            yr_num = m // 12
+            cum_real_by_year[yr_num] = run_real
+            cum_nom_by_year[yr_num] = run_nom
+
+    total_contributed = run_real
+    total_contributed_nominal = run_nom
+    investing_now = round(min(monthly_invest, max(0.0, unallocated_buffer)), 2)
+
+    health = compute_financial_health(
+        monthly_income=monthly_income,
+        monthly_expenses=monthly_expenses,
+        total_min_payments=total_min_payments,
+        free_cash_flow=free_cash_flow,
+        extra_for_debt=extra_for_debt,
+        investing_now=investing_now,
+        emergency_current=ef_current,
+        emergency_target=ef_target,
+        debt_plan=debt_plan,
+        credit_info=credit_info,
+        credit_tier=credit_tier,  # type: ignore[arg-type]
+    )
+    debt_vs_invest = evaluate_debt_vs_invest(debts)
+
+    alt_strategy = "snowball" if strategy == "avalanche" else "avalanche"
+    debt_whatif: dict[str, Any] = {"has_debt": debt_plan["total_debt"] > 0}
+    if debt_plan["total_debt"] > 0:
+        alt_sim = simulate_debt_payoff(debts=debts, extra_monthly_budget=extra_for_debt, strategy=alt_strategy)  # type: ignore[arg-type]
+        p100_sim = simulate_debt_payoff(debts=debts, extra_monthly_budget=extra_for_debt + 100.0, strategy=strategy)  # type: ignore[arg-type]
+        p250_sim = simulate_debt_payoff(debts=debts, extra_monthly_budget=extra_for_debt + 250.0, strategy=strategy)  # type: ignore[arg-type]
+        debt_whatif.update(
+            {
+                "alt_strategy": alt_strategy,
+                "alt_months": alt_sim["months"],
+                "alt_interest": alt_sim["total_interest"],
+                "plus_100": {
+                    "months": p100_sim["months"],
+                    "months_saved": max(0, debt_plan["months"] - p100_sim["months"]),
+                    "interest_saved": round(max(0.0, debt_plan["total_interest"] - p100_sim["total_interest"]), 0),
+                },
+                "plus_250": {
+                    "months": p250_sim["months"],
+                    "months_saved": max(0, debt_plan["months"] - p250_sim["months"]),
+                    "interest_saved": round(max(0.0, debt_plan["total_interest"] - p250_sim["total_interest"]), 0),
+                },
+            }
         )
-        total_contributed_nominal = initial_invest + sum(
-            (phase1_monthly if m <= switch_month else phase2_monthly) * ((1.0 + inflation) ** (m / 12.0))
-            for m in range(1, years * 12 + 1)
-        )
-    else:
-        total_contributed_nominal = (
-            initial_invest
-            + phase1_monthly * switch_month
-            + phase2_monthly * max(0, years * 12 - switch_month)
-        )
-        total_contributed = initial_invest + sum(
-            (phase1_monthly if m <= switch_month else phase2_monthly) / ((1.0 + inflation) ** (m / 12.0))
-            for m in range(1, years * 12 + 1)
-        )
+
+    sel_profile = next((p for p in PORTFOLIOS if p.name == target_portfolio), PORTFOLIOS[1])
+    sel_proj = next((p for p in portfolios if p["name"] == sel_profile.name), portfolios[1])
+    wealth_insights = compute_wealth_insights(
+        initial=initial_invest,
+        phase1_monthly=phase1_monthly,
+        phase2_monthly=phase2_monthly,
+        switch_month=switch_month,
+        years=years,
+        annual_return=sel_profile.annual_return,
+        annual_volatility=sel_profile.annual_volatility,
+        inflation_rate=inflation,
+        adjust_contrib_for_inflation=adjust_contrib_for_inflation,
+    )
+    milestones = [
+        {
+            "year": int(pt["year"]),
+            "contributed_real": round(cum_real_by_year.get(int(pt["year"]), total_contributed), 0),
+            "contributed_nominal": round(cum_nom_by_year.get(int(pt["year"]), total_contributed_nominal), 0),
+            "balance_real": pt["value"],
+            "balance_nominal": pt["value_nominal"],
+        }
+        for pt in sel_proj["curve"]
+        if pt["year"] > 0 and (pt["year"] in (5, 10, 20, 30) or pt["year"] == years)
+    ]
 
     return {
         "cashflow": {
@@ -468,14 +539,15 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
                 "bills_and_living": round(max(0.0, monthly_expenses - rent_expense), 2),
                 "debt_minimums": round(total_min_payments, 2),
                 "debt_accelerated": round(extra_for_debt, 2),
-                "investing_now": round(min(monthly_invest, max(0.0, unallocated_buffer)), 2),
-                "remaining_buffer": round(
-                    max(0.0, unallocated_buffer - min(monthly_invest, max(0.0, unallocated_buffer))), 2
-                ),
+                "investing_now": investing_now,
+                "remaining_buffer": round(max(0.0, unallocated_buffer - investing_now), 2),
             },
         },
+        "health": health,
         "credit": credit_info,
         "debt_plan": debt_plan,
+        "debt_whatif": debt_whatif,
+        "debt_vs_invest": debt_vs_invest,
         "guidance": guidance,
         "execution": execution_plan,
         "rebalance": rebalance_plan,
@@ -489,6 +561,11 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
             "total_contributed": round(total_contributed, 0),
             "total_contributed_nominal": round(total_contributed_nominal, 0),
             "inflation_rate": inflation,
+            "safe_monthly_real": round(sel_proj["p50_real"] * 0.04 / 12.0, 0),
+            "safe_monthly_nominal": round(sel_proj["p50_nominal"] * 0.04 / 12.0, 0),
+            "milestones": milestones,
+            "fee_comparison": wealth_insights["fee_comparison"],
+            "cost_of_waiting": wealth_insights["cost_of_waiting"],
             "portfolios": portfolios,
         },
     }

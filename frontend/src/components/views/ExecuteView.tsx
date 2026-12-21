@@ -1,6 +1,12 @@
 import { useState } from "react";
 import type { BrokerageId, InvestStyle, PlanResponse, PlanState, TargetPortfolio } from "../../types/planner";
-import { BROKER_OPTIONS, EXEC_MIX_OPTIONS, EXEC_STYLE_OPTIONS, LAUNCH_CHECKLIST_ITEMS } from "../../data/presets";
+import {
+  BROKERAGE_PLAYBOOKS,
+  BROKER_OPTIONS,
+  EXEC_MIX_OPTIONS,
+  EXEC_STYLE_OPTIONS,
+  LAUNCH_CHECKLIST_ITEMS,
+} from "../../data/presets";
 import { fmtUSD, fmtUSDExact } from "../../utils/format";
 import { CustomSelect } from "../common/CustomSelect";
 
@@ -17,6 +23,8 @@ export function ExecuteView({ active, state, plan, onUpdateState, onMarkRebManua
   const execCfg = state.investing.execution;
   const execPlan = plan?.execution;
   const rebPlan = plan?.rebalance;
+  const feeComp = plan?.investing?.fee_comparison;
+  const playbook = BROKERAGE_PLAYBOOKS[execCfg.brokerage] || BROKERAGE_PLAYBOOKS.fidelity;
   const isOneFund = execCfg.invest_style === "one_fund";
   const doneCount = LAUNCH_CHECKLIST_ITEMS.filter((i) => Boolean(execCfg.checklist[i.id])).length;
 
@@ -201,6 +209,26 @@ export function ExecuteView({ active, state, plan, onUpdateState, onMarkRebManua
               </label>
             </div>
           </section>
+
+          <section className="surface">
+            <div className="surface-head">
+              <div>
+                <h2>How to Automate at {playbook.name}</h2>
+                <p className="subcopy">{playbook.highlight}</p>
+              </div>
+            </div>
+            <div className="playbook-steps">
+              {playbook.steps.map((s, idx) => (
+                <div key={s.title} className="playbook-step">
+                  <span className="playbook-num">{idx + 1}</span>
+                  <div>
+                    <strong style={{ display: "block", marginBottom: 2 }}>{s.title}</strong>
+                    <span className="muted">{s.detail}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
 
         <div className="col-stack">
@@ -329,6 +357,48 @@ export function ExecuteView({ active, state, plan, onUpdateState, onMarkRebManua
               })}
             </div>
           </section>
+
+          {feeComp && feeComp.fee_savings_real > 0 && (
+            <section className="surface">
+              <div className="surface-head">
+                <div>
+                  <h2>Why Low-Fee Index Funds Matter</h2>
+                  <p className="subcopy">
+                    Same monthly investments over {plan?.investing?.years ?? 40} years (in today&apos;s purchasing power) —
+                    comparing a 0.05% index ETF vs. a 0.75% traditional fund.
+                  </p>
+                </div>
+                <span className="pill text-pos num">+{fmtUSD(feeComp.fee_savings_real)} kept</span>
+              </div>
+
+              <div className="fee-bars num">
+                <div className="fee-bar-row">
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                    <strong>Low-Fee Index ETF ({feeComp.low_fee_pct}%/yr)</strong>
+                    <strong className="text-pos">{fmtUSD(feeComp.low_fee_real)}</strong>
+                  </div>
+                  <div className="fee-bar-track">
+                    <div className="fee-bar-fill" style={{ width: "100%", background: "var(--pos)" }} />
+                  </div>
+                </div>
+                <div className="fee-bar-row">
+                  <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12.5 }}>
+                    <span>High-Fee Mutual Fund / Advisor ({feeComp.high_fee_pct}%/yr)</span>
+                    <span className="text-warn">{fmtUSD(feeComp.high_fee_real)}</span>
+                  </div>
+                  <div className="fee-bar-track">
+                    <div
+                      className="fee-bar-fill"
+                      style={{
+                        width: `${Math.max(15, Math.round((feeComp.high_fee_real / Math.max(1, feeComp.low_fee_real)) * 100))}%`,
+                        background: "var(--warn)",
+                      }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </section>

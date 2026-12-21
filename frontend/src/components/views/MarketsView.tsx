@@ -1,9 +1,11 @@
 import { useRef } from "react";
 import type { MarketPayload } from "../../types/planner";
 import type { ChartPalette } from "../../hooks/useElementSize";
-import { fmtUSD, fmtUSDExact } from "../../utils/format";
+import { ETF_XRAY_INFO } from "../../data/presets";
+import { aiSignalMeta, fmtUSD, fmtUSDExact } from "../../utils/format";
 import { TipButton } from "../common/Tooltip";
 import { EtfPriceChart } from "../charts/EtfPriceChart";
+import { BacktestRaceChart } from "../charts/BacktestRaceChart";
 import { Sparkline } from "../charts/Sparkline";
 
 interface MarketsViewProps {
@@ -117,6 +119,31 @@ export function MarketsView({
             />
           </div>
 
+          {activeAsset && ETF_XRAY_INFO[activeAsset.symbol] && (
+            <section className="surface">
+              <div className="surface-head">
+                <div>
+                  <h2>ETF X-Ray: Inside {activeAsset.symbol}</h2>
+                  <p className="subcopy">{ETF_XRAY_INFO[activeAsset.symbol].plainSummary}</p>
+                </div>
+                <span className="pill num">Fee: {activeAsset.expense}</span>
+              </div>
+              <div className="xray-grid">
+                <div className="xray-cell">
+                  <span>Diversification</span>
+                  <strong>{ETF_XRAY_INFO[activeAsset.symbol].holdingsCount}</strong>
+                </div>
+                <div className="xray-cell">
+                  <span>Top Sectors / Mix</span>
+                  <strong>{ETF_XRAY_INFO[activeAsset.symbol].topSectors}</strong>
+                </div>
+              </div>
+              <p className="subcopy" style={{ marginTop: 10 }}>
+                <strong>Portfolio Fit:</strong> {ETF_XRAY_INFO[activeAsset.symbol].bestFor}
+              </p>
+            </section>
+          )}
+
           <section className="surface">
             <div className="surface-head">
               <div>
@@ -124,6 +151,7 @@ export function MarketsView({
                 <p className="subcopy">How $10,000 actually grew over the last 10 years using real ETF history.</p>
               </div>
             </div>
+            <BacktestRaceChart backtests={backtests} palette={palette} />
             <div className="table-wrap">
               <table>
                 <thead>
@@ -203,34 +231,42 @@ export function MarketsView({
                 </thead>
                 <tbody id="nn-rankings-body">
                   {nn?.available && nn.rankings?.length ? (
-                    nn.rankings.map((r) => (
-                      <tr
-                        key={r.symbol}
-                        className={`clickable-row ${r.symbol === selectedSymbol ? "row-selected" : ""}`}
-                        onClick={() => {
-                          onSelectSymbol(r.symbol);
-                          chartSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                        }}
-                      >
-                        <td>
-                          <strong>
-                            #{r.rank} {r.symbol}
-                          </strong>
-                          <br />
-                          <span className="muted small">{r.role}</span>
-                        </td>
-                        <td>
-                          <span className="nn-score-pill">{r.nn_score}</span>
-                        </td>
-                        <td className={r.mom_13w_pct >= 0 ? "text-pos" : "text-neg"}>
-                          {r.mom_13w_pct >= 0 ? "+" : ""}
-                          {r.mom_13w_pct}%
-                        </td>
-                        <td className="text-neg">{r.drawdown_52w_pct}%</td>
-                        <td>{r.cagr_pct}%</td>
-                        <td>{r.sharpe}</td>
-                      </tr>
-                    ))
+                    nn.rankings.map((r) => {
+                      const sig = aiSignalMeta(r.nn_score);
+                      const sigClass =
+                        sig.tone === "good" ? "tone-pos" : sig.tone === "info" ? "tone-brand" : "tone-warn";
+                      return (
+                        <tr
+                          key={r.symbol}
+                          className={`clickable-row ${r.symbol === selectedSymbol ? "row-selected" : ""}`}
+                          onClick={() => {
+                            onSelectSymbol(r.symbol);
+                            chartSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                          }}
+                        >
+                          <td>
+                            <strong>
+                              #{r.rank} {r.symbol}
+                            </strong>
+                            <br />
+                            <span className="muted small">{r.role}</span>
+                          </td>
+                          <td>
+                            <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+                              <span className="nn-score-pill">{r.nn_score}</span>
+                              <span className={`signal-badge ${sigClass}`}>{sig.label}</span>
+                            </div>
+                          </td>
+                          <td className={r.mom_13w_pct >= 0 ? "text-pos" : "text-neg"}>
+                            {r.mom_13w_pct >= 0 ? "+" : ""}
+                            {r.mom_13w_pct}%
+                          </td>
+                          <td className="text-neg">{r.drawdown_52w_pct}%</td>
+                          <td>{r.cagr_pct}%</td>
+                          <td>{r.sharpe}</td>
+                        </tr>
+                      );
+                    })
                   ) : (
                     <tr>
                       <td colSpan={6} className="muted">

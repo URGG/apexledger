@@ -196,6 +196,98 @@ export const PORTFOLIO_PLAIN_INFO: Record<string, string> = {
   "Balanced Growth (80/20)": "80% stocks / 20% bonds • Smoother ride if market drops make you nervous",
 };
 
+export const BROKERAGE_PLAYBOOKS: Record<
+  BrokerageId,
+  { name: string; highlight: string; steps: Array<{ title: string; detail: string }> }
+> = {
+  fidelity: {
+    name: "Fidelity Investments",
+    highlight: "Best for beginners — supports $1 fractional ETF buys and recurring auto-investing.",
+    steps: [
+      { title: "1. Open a Roth IRA ($0 fee, $0 minimum)", detail: "Choose 'Roth IRA' on Fidelity.com, link checking, and enable Core Cash (SPAXX)." },
+      { title: "2. Set Recurring Transfer + Recurring Investments", detail: "Under Accounts & Trade → Account Features → Recurring Transfers, schedule automatic buys right after payday." },
+      { title: "3. Turn on Dividend Reinvestment (DRIP)", detail: "Under Account Features → Brokerage & Trading → Dividends, set 'Reinvest in Security' so dividends compound automatically." },
+    ],
+  },
+  vanguard: {
+    name: "Vanguard",
+    highlight: "Investor-owned pioneer of index investing with ultra-low expense ratios.",
+    steps: [
+      { title: "1. Open a Vanguard Roth IRA", detail: "Open online, link your bank via ACH, and route initial cash to the Federal Money Market settlement fund." },
+      { title: "2. Buy VTI / VXUS / BND (or VLXVX Target Retirement)", detail: "Vanguard supports $1 fractional shares on Vanguard ETFs—set up automatic dollar-based buys on payday." },
+      { title: "3. Enable Automatic Dividend Reinvestment", detail: "Under Profile & Account Settings → Dividend & Capital Gains Elections, select 'Reinvest' for all holdings." },
+    ],
+  },
+  schwab: {
+    name: "Charles Schwab",
+    highlight: "24/7 live support and zero-commission ETFs or SWYOX Target Index mutual fund.",
+    steps: [
+      { title: "1. Open a Schwab Roth IRA", detail: "Sign up at Schwab.com ($0 minimum) and connect your checking account for automated ACH transfers." },
+      { title: "2. Choose Whole-Share ETFs or SWYOX Mutual Fund", detail: "Schwab supports $1 automatic investing on Index Mutual Funds (SWYOX / SWTSX); ETFs (VTI/VXUS) trade in whole shares." },
+      { title: "3. Check 'Reinvest Dividends' on Every Order", detail: "Verify 'Reinvest Dividends: Yes' in Positions so quarterly distributions buy extra shares automatically." },
+    ],
+  },
+};
+
+export const ETF_XRAY_INFO: Record<
+  string,
+  {
+    holdingsCount: string;
+    topSectors: string;
+    plainSummary: string;
+    bestFor: string;
+  }
+> = {
+  VTI: {
+    holdingsCount: "3,600+ US companies",
+    topSectors: "Tech (~31%), Financials (~13%), Healthcare (~12%)",
+    plainSummary: "Owns virtually the entire US stock market—Apple, Microsoft, and Nvidia down to small caps—in one trade.",
+    bestFor: "Core long-term growth holding (60–70% of a young investor's stock allocation).",
+  },
+  VXUS: {
+    holdingsCount: "8,500+ non-US stocks",
+    topSectors: "Developed Europe/Japan + Emerging Asia (~25%)",
+    plainSummary: "Diversifies your paycheck outside the US so you aren't relying on a single country's market cycle.",
+    bestFor: "Global balance (~25–30% of stock mix) alongside US stocks.",
+  },
+  BND: {
+    holdingsCount: "11,000+ investment-grade bonds",
+    topSectors: "US Treasuries (~47%), Agency MBS (~20%), Corporates",
+    plainSummary: "Pays steady interest and cushions portfolio swings when stocks experience sharp 20–35% downturns.",
+    bestFor: "Shock absorber (0–20% in your 20s–30s; grows as retirement nears).",
+  },
+  SPY: {
+    holdingsCount: "500 largest US firms",
+    topSectors: "Mega-cap Tech, Financials, Consumer & Healthcare",
+    plainSummary: "The classic S&P 500 benchmark tracking America's 500 biggest profitable companies.",
+    bestFor: "Large-cap US exposure (note: VTI includes these exact 500 companies plus mid/small caps at 1/3 the fee).",
+  },
+  QQQ: {
+    holdingsCount: "100 largest Nasdaq non-financials",
+    topSectors: "Semiconductors, Software, AI & Big Tech (~60%+)",
+    plainSummary: "Concentrated growth basket with higher historical return AND much sharper bear-market drops.",
+    bestFor: "Optional small growth tilt—not a full replacement for diversified VTI + VXUS.",
+  },
+  FFIJX: {
+    holdingsCount: "Fidelity Global All-in-One Index",
+    topSectors: "54% US Stocks, 36% Intl Stocks, 10% Bonds",
+    plainSummary: "Single-ticket 2065 Target-Date Index Fund that rebalances itself and gradually adds bonds toward retirement.",
+    bestFor: "Hands-off Fidelity Roth IRA investors wanting zero manual rebalancing.",
+  },
+  VLXVX: {
+    holdingsCount: "Vanguard Global All-in-One Index",
+    topSectors: "54% US Stocks, 36% Intl Stocks, 10% Bonds",
+    plainSummary: "Vanguard's automated 2065 target-retirement index portfolio inside one ticker.",
+    bestFor: "Hands-off Vanguard investors wanting one-fund simplicity.",
+  },
+  SWYOX: {
+    holdingsCount: "Schwab Global All-in-One Index",
+    topSectors: "~55% US Stocks, ~35% Intl Stocks, ~10% Bonds",
+    plainSummary: "Schwab's ultra-low-fee 2065 target-date index mutual fund supporting $1 automated investing.",
+    bestFor: "Schwab users who want automatic dollar-based investing every payday.",
+  },
+};
+
 export const LAUNCH_CHECKLIST_ITEMS = [
   { id: "chk_ef", text: "Build starter cash reserve in a High-Yield Savings Account (HYSA)" },
   { id: "chk_401k", text: "Turn on employer 401(k) contribution at least up to full company match" },
@@ -231,9 +323,12 @@ export const GLOSSARY_ITEMS = [
   { term: "Net Paystub (Take-Home)", cat: "Cash Flow", def: "The actual dollars deposited to your bank after taxes, insurance, and payroll deductions." },
   { term: "Monthly Leftover Cash", cat: "Cash Flow", def: "Monthly Net Income minus living expenses and minimum debt payments." },
   { term: "Emergency Fund (HYSA)", cat: "Cash Flow", def: "FDIC-insured high-yield cash cushion so unexpected bills don't land on a high-APR card." },
+  { term: "50 / 30 / 20 Rule", cat: "Cash Flow", def: "Target split: ≤50% fixed essentials & minimums, ≥20% debt payoff & investing, ~30% flexible living." },
   { term: "APR (Annual Percentage Rate)", cat: "Debt & Credit", def: "Yearly borrowing cost. Clearing 22% APR debt yields a guaranteed 22% risk-free return." },
   { term: "Credit Utilization", cat: "Debt & Credit", def: "Card Balance ÷ Credit Limit. Under 30% protects your score; under 10% is optimal." },
   { term: "Avalanche vs. Snowball", cat: "Debt & Credit", def: "Avalanche pays highest APR first (saves most $); Snowball pays smallest balance first (quick wins)." },
+  { term: "4% Safe Withdrawal Rule", cat: "Retirement", def: "Withdrawing 4% of your portfolio in year 1 (adjusted for inflation) historically sustains 30+ years of retirement." },
+  { term: "Expense Ratio Fee Drag", cat: "Investing", def: "Even a 0.70% higher annual mutual fund fee quietly drains hundreds of thousands of dollars over 40 years." },
   { term: "CAGR & Sharpe Ratio", cat: "Markets", def: "CAGR is average annual compounded growth. Sharpe measures return above cash per unit of risk/volatility." },
   { term: "Max Drawdown", cat: "Markets", def: "Worst peak-to-trough drop in an asset's history—shows how rough a crash actually felt." },
   { term: "Index Fund / ETF (VTI, VXUS, BND)", cat: "Investing", def: "Low-fee baskets owning thousands of US stocks, international stocks, or US bonds in one ticker." },

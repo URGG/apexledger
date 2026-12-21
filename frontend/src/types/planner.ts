@@ -82,6 +82,52 @@ export interface CashflowBreakdown {
   remaining_buffer: number;
 }
 
+export interface HealthPillar {
+  name: string;
+  score: number;
+  max: number;
+}
+
+export interface FinancialHealth {
+  score: number;
+  label: string;
+  tone: "good" | "info" | "warn";
+  months_runway: number;
+  next_boost: string;
+  pillars: HealthPillar[];
+  budget_50_30_20: {
+    needs_pct: number;
+    wealth_pct: number;
+    flex_pct: number;
+  };
+}
+
+export interface DebtVsInvestItem {
+  name: string;
+  category: string;
+  balance: number;
+  apr: number;
+  monthly_interest: number;
+  verdict: string;
+  tone: "good" | "warn" | "danger";
+  reason: string;
+}
+
+export interface DebtWhatIfScenario {
+  months: number;
+  months_saved: number;
+  interest_saved: number;
+}
+
+export interface DebtWhatIf {
+  has_debt: boolean;
+  alt_strategy?: PayoffStrategy;
+  alt_months?: number;
+  alt_interest?: number;
+  plus_100?: DebtWhatIfScenario;
+  plus_250?: DebtWhatIfScenario;
+}
+
 export interface PayoffOrderItem {
   name: string;
   category: string;
@@ -157,6 +203,31 @@ export interface PortfolioProjection {
   curve: WealthCurvePoint[];
 }
 
+export interface WealthMilestone {
+  year: number;
+  contributed_real: number;
+  contributed_nominal: number;
+  balance_real: number;
+  balance_nominal: number;
+}
+
+export interface FeeComparison {
+  low_fee_pct: number;
+  high_fee_pct: number;
+  low_fee_real: number;
+  high_fee_real: number;
+  low_fee_nominal: number;
+  high_fee_nominal: number;
+  fee_savings_real: number;
+  fee_savings_nominal: number;
+}
+
+export interface CostOfWaitingPoint {
+  delay_years: number;
+  final_real: number;
+  final_nominal: number;
+}
+
 export interface PlanResponse {
   cashflow: {
     monthly_income: number;
@@ -170,6 +241,7 @@ export interface PlanResponse {
     emergency_months: number;
     breakdown: CashflowBreakdown;
   };
+  health: FinancialHealth;
   credit: {
     card_count: number;
     total_card_balance: number;
@@ -194,6 +266,8 @@ export interface PlanResponse {
     high_interest_months: number;
     underfunded_debts: string[];
   };
+  debt_whatif?: DebtWhatIf;
+  debt_vs_invest?: DebtVsInvestItem[];
   guidance: {
     needs_pct: number;
     recommended_full_ef: number;
@@ -223,6 +297,11 @@ export interface PlanResponse {
     total_contributed: number;
     total_contributed_nominal?: number;
     inflation_rate?: number;
+    safe_monthly_real?: number;
+    safe_monthly_nominal?: number;
+    milestones?: WealthMilestone[];
+    fee_comparison?: FeeComparison;
+    cost_of_waiting?: CostOfWaitingPoint[];
     portfolios: PortfolioProjection[];
   };
 }
@@ -274,21 +353,24 @@ export interface NNRanking {
   sharpe: number;
 }
 
+export interface PortfolioBacktest {
+  name: string;
+  years_tested: number;
+  growth_of_10k: number;
+  cagr: number;
+  ann_vol: number;
+  sharpe: number;
+  max_drawdown: number;
+  curve?: Array<{ date: string; value: number }>;
+}
+
 export interface MarketPayload {
   source: string;
   fetched_at: string | null;
   fetched_epoch: number;
   status: string;
   assets: Record<string, MarketAsset>;
-  portfolio_backtests: Array<{
-    name: string;
-    years_tested: number;
-    growth_of_10k: number;
-    cagr: number;
-    ann_vol: number;
-    sharpe: number;
-    max_drawdown: number;
-  }>;
+  portfolio_backtests: PortfolioBacktest[];
   nn?: {
     available: boolean;
     reason?: string;

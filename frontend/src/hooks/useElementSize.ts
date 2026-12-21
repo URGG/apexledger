@@ -37,6 +37,7 @@ export interface ChartPalette {
   band: string;
   surface: string;
   track: string;
+  
 }
 
 export function useThemePalette(theme: string): ChartPalette {

@@ -73,7 +73,7 @@ def _fetch_yahoo_chart(symbol: str, range_str: str = "10y", interval: str = "1wk
             "t": int(ts),
             "date": dt.strftime("%Y-%m-%d"),
             "price": round(close_num, 4),
-            "adj": round(float(val), 4),
+            "adj": round(float(val), 4),   
         }
 
     points = sorted(weekly_by_iso.values(), key=lambda p: p["t"])
@@ -189,12 +189,17 @@ def compute_portfolio_backtests(assets: dict[str, dict[str, Any]]) -> list[dict[
             datetime.strptime(common_dates[0], "%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
         )
         metrics = compute_series_metrics(sim_points)
+        step = max(1, len(sim_points) // 60)
+        sampled = sim_points[::step]
+        if sampled[-1]["date"] != sim_points[-1]["date"]:
+            sampled.append(sim_points[-1])
         out.append(
             {
                 "name": name,
                 "weights": weights,
                 "years_tested": round((sim_points[-1]["t"] - sim_points[0]["t"]) / (365.25 * 86400.0), 1),
                 "growth_of_10k": round(value, 0),
+                "curve": [{"date": p["date"], "value": round(p["adj"], 0)} for p in sampled],
                 **metrics,
             }
         )

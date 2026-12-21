@@ -37,17 +37,19 @@ export function Header({
       <div className="container header-inner">
         <div className="brand">
           <div className="brand-logo" aria-hidden="true">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none">
               <rect width="24" height="24" rx="7" fill="currentColor" className="logo-bg" />
               <path
                 d="M6.5 16.5V12.5M12 16.5V8.5M17.5 16.5V6.5"
                 stroke="#ffffff"
-                strokeWidth="2.4"
+                strokeWidth="2.3"
                 strokeLinecap="round"
               />
             </svg>
           </div>
-          <span className="brand-name">ApexLedger</span>
+          <div>
+            <span className="brand-name">ApexLedger</span>
+          </div>
         </div>
 
         <nav className="main-nav" id="main-nav" role="tablist" aria-label="Main Sections">

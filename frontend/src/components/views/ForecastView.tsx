@@ -29,6 +29,16 @@ export function ForecastView({ active, plan, targetMix, palette }: ForecastViewP
     : 0;
   const years = inv?.years ?? 40;
   const modeTag = isNominal ? "Future $" : "Today's $";
+  const safeMonthly = inv ? (isNominal ? inv.safe_monthly_nominal : inv.safe_monthly_real) ?? 0 : 0;
+  const milestones = inv?.milestones || [];
+  const waiting = inv?.cost_of_waiting || [];
+  const feeComp = inv?.fee_comparison;
+  const waitNow = waiting.find((w) => w.delay_years === 0);
+  const wait10 = waiting.find((w) => w.delay_years === 10);
+  const nowVal = waitNow ? (isNominal ? waitNow.final_nominal : waitNow.final_real) : 0;
+  const wait10Val = wait10 ? (isNominal ? wait10.final_nominal : wait10.final_real) : 0;
+  const delayCost10 = Math.max(0, nowVal - wait10Val);
+  const feeSaved = feeComp ? (isNominal ? feeComp.fee_savings_nominal : feeComp.fee_savings_real) : 0;
 
   const filteredGlossary = GLOSSARY_ITEMS.filter((g) => {
     const q = glossaryQuery.trim().toLowerCase();
@@ -178,6 +188,105 @@ export function ForecastView({ active, plan, targetMix, palette }: ForecastViewP
             </table>
           </div>
         </section>
+
+        {inv && (safeMonthly > 0 || milestones.length > 0) && (
+          <section className="surface">
+            <div className="surface-head">
+              <div>
+                <h2>Retirement Income, Delay Cost &amp; Decade Milestones ({modeTag})</h2>
+                <p className="subcopy">
+                  Translating your {years}-year projection for {chosenMix} into concrete monthly income and compounding
+                  checkpoints.
+                </p>
+              </div>
+            </div>
+
+            <div className="lifestyle-strip num" style={{ marginBottom: 16 }}>
+              <div className="lifestyle-card">
+                <span className="hero-label">4% Safe Retirement Paycheck</span>
+                <div className="hero-num text-pos" style={{ marginTop: 4 }}>
+                  ~{fmtUSD(safeMonthly)}/mo
+                </div>
+                <div className="hero-sub">
+                  ~{fmtUSD(safeMonthly * 12)}/yr sustainable withdrawal ({modeTag})
+                </div>
+              </div>
+              <div className="lifestyle-card">
+                <span className="hero-label">Cost of Waiting 10 Years</span>
+                <div className="hero-num text-neg" style={{ marginTop: 4 }}>
+                  −{fmtUSD(delayCost10)}
+                </div>
+                <div className="hero-sub">
+                  Lost wealth if you delay investing by 10 years ({modeTag})
+                </div>
+              </div>
+              <div className="lifestyle-card">
+                <span className="hero-label">0.05% vs 0.75% Fee Savings</span>
+                <div className="hero-num text-pos" style={{ marginTop: 4 }}>
+                  +{fmtUSD(feeSaved)}
+                </div>
+                <div className="hero-sub">Extra retirement wealth kept with low-fee ETFs ({modeTag})</div>
+              </div>
+            </div>
+
+            {waiting.length > 0 && (
+              <div className="delay-grid num" style={{ marginBottom: 16 }}>
+                {waiting.map((w) => {
+                  const val = isNominal ? w.final_nominal : w.final_real;
+                  const diff = Math.max(0, nowVal - val);
+                  return (
+                    <div key={w.delay_years} className={`delay-card ${w.delay_years === 0 ? "is-now" : ""}`}>
+                      <span className="small muted">
+                        {w.delay_years === 0 ? "Start Today" : `Wait ${w.delay_years} Years to Start`}
+                      </span>
+                      <strong style={{ fontSize: 17 }}>{fmtUSD(val)}</strong>
+                      <span className="small muted">
+                        {w.delay_years === 0 ? "Baseline full compounding runway" : `−${fmtUSD(diff)} vs starting today`}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {milestones.length > 0 && (
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Checkpoint</th>
+                      <th>Your Out-of-Pocket ({modeTag})</th>
+                      <th>Projected Total ({modeTag})</th>
+                      <th>Compound Market Growth</th>
+                    </tr>
+                  </thead>
+                  <tbody id="milestones-table-body">
+                    {milestones.map((m) => {
+                      const contrib = isNominal ? m.contributed_nominal : m.contributed_real;
+                      const bal = isNominal ? m.balance_nominal : m.balance_real;
+                      const growth = Math.max(0, bal - contrib);
+                      const growthShare = bal > 0 ? Math.round((growth / bal) * 100) : 0;
+                      return (
+                        <tr key={m.year}>
+                          <td>
+                            <strong>Year {m.year}</strong>
+                          </td>
+                          <td>{fmtUSD(contrib)}</td>
+                          <td>
+                            <strong>{fmtUSD(bal)}</strong>
+                          </td>
+                          <td className="text-pos">
+                            +{fmtUSD(growth)} <span className="muted small">({growthShare}% of total)</span>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
 
         <section className="surface">
           <div className="surface-head">

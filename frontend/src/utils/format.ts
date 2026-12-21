@@ -23,3 +23,19 @@ export const fmtMonths = (m: number | null | undefined): string => {
   if (rem === 0) return `${yrs} yr`;
   return `${yrs} yr ${rem} mo`;
 };
+
+export const fmtTargetMonthYear = (monthsFromNow: number | null | undefined): string => {
+  if (!monthsFromNow || monthsFromNow <= 0) return "Now";
+  if (monthsFromNow >= 600) return "50+ yrs out";
+  const d = new Date();
+  d.setDate(1);
+  d.setMonth(d.getMonth() + Math.round(monthsFromNow));
+  return d.toLocaleDateString("en-US", { month: "short", year: "numeric" });
+};
+
+export const aiSignalMeta = (score: number | undefined): { label: string; tone: "good" | "info" | "warn" } => {
+  if (score == null) return { label: "Unavailable", tone: "info" };
+  if (score >= 55) return { label: "Momentum Leader", tone: "good" };
+  if (score >= 50) return { label: "Constructive Tilt", tone: "info" };
+  return { label: "Neutral / Hold Steady", tone: "warn" };
+};

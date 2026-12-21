@@ -18,7 +18,7 @@ import {
 } from "../../data/presets";
 import { scanPaystubUpload } from "../../services/api";
 import { getCapabilities, recordPaystubScan } from "../../services/cloud";
-import { fmtMonths, fmtUSD, fmtUSDExact } from "../../utils/format";
+import { fmtMonths, fmtTargetMonthYear, fmtUSD, fmtUSDExact } from "../../utils/format";
 import { CustomSelect } from "../common/CustomSelect";
 import { TipButton } from "../common/Tooltip";
 import { CashflowDonut } from "../charts/CashflowDonut";
@@ -49,7 +49,7 @@ export function CashflowView({
 }: CashflowViewProps) {
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
   const [showAllSteps, setShowAllSteps] = useState(false);
-  const [adviceTab, setAdviceTab] = useState<"plan" | "credit">("plan");
+  const [adviceTab, setAdviceTab] = useState<"plan" | "health" | "compare" | "credit">("plan");
   const [yearsWarn, setYearsWarn] = useState(false);
   const [debtHoverText, setDebtHoverText] = useState(
     "Hover or drag across the chart to compare payoff dates"
@@ -143,6 +143,9 @@ export function CashflowView({
   const cr = plan?.credit;
   const guidance = plan?.guidance;
   const inv = plan?.investing;
+  const health = plan?.health;
+  const whatif = plan?.debt_whatif;
+  const dvi = plan?.debt_vs_invest || [];
 
   const isStepVisible = (step: 1 | 2 | 3 | 4) => showAllSteps || activeStep === step;
 
@@ -966,6 +969,49 @@ export function CashflowView({
               freeCashFlow={cf?.free_cash_flow ?? 0}
               palette={palette}
             />
+
+            {health?.budget_50_30_20 && (cf?.monthly_income ?? 0) > 0 && (
+              <div className="rule-bar-wrap">
+                <div className="rule-bar-head">
+                  <strong>
+                    50 / 30 / 20 Paycheck Check{" "}
+                    <TipButton
+                      tip="Guideline: keep fixed essentials & minimum debt under 50%, put at least 20% toward debt payoff + investing, and keep ~30% for flexible spending."
+                      ariaLabel="Explain 50/30/20 rule"
+                    />
+                  </strong>
+                  <span className="muted num">
+                    Needs {health.budget_50_30_20.needs_pct}% • Wealth {health.budget_50_30_20.wealth_pct}% • Flex{" "}
+                    {health.budget_50_30_20.flex_pct}%
+                  </span>
+                </div>
+                <div className="rule-bar-track" aria-label="Needs vs Wealth vs Flexible allocation">
+                  <div
+                    className="rule-bar-seg is-needs"
+                    style={{ width: `${Math.max(0, Math.min(100, health.budget_50_30_20.needs_pct))}%` }}
+                  />
+                  <div
+                    className="rule-bar-seg is-wealth"
+                    style={{ width: `${Math.max(0, Math.min(100, health.budget_50_30_20.wealth_pct))}%` }}
+                  />
+                  <div
+                    className="rule-bar-seg is-flex"
+                    style={{ width: `${Math.max(0, Math.min(100, health.budget_50_30_20.flex_pct))}%` }}
+                  />
+                </div>
+                <div className="rule-bar-legend num">
+                  <span>
+                    <i className="swatch-sq" style={{ background: "#3b82f6" }} /> Needs (Target ≤50%)
+                  </span>
+                  <span>
+                    <i className="swatch-sq" style={{ background: "#10b981" }} /> Debt Payoff &amp; Investing (Target ≥20%)
+                  </span>
+                  <span>
+                    <i className="swatch-sq" style={{ background: "#94a3b8" }} /> Flex &amp; Cash Buffer (~30%)
+                  </span>
+                </div>
+              </div>
+            )}
           </section>
 
           <section className="surface">
@@ -978,7 +1024,10 @@ export function CashflowView({
               </div>
               <div className="debt-kpis num">
                 <span>
-                  Fast-Track: <strong id="fast-track-time">{dp && dp.months > 0 ? fmtMonths(dp.months) : dp ? "Debt-Free" : "—"}</strong>
+                  Fast-Track:{" "}
+                  <strong id="fast-track-time">
+                    {dp && dp.months > 0 ? `${fmtTargetMonthYear(dp.months)} (${fmtMonths(dp.months)})` : dp ? "Debt-Free" : "—"}
+                  </strong>
                 </span>
                 <span>
                   Minimums:{" "}
@@ -1032,8 +1081,10 @@ export function CashflowView({
                     <div>
                       {item.payoff_month != null ? (
                         <>
-                          <strong>Paid off in {fmtMonths(item.payoff_month)}</strong>{" "}
-                          <span className="muted small">({fmtUSD(item.interest_paid)} int)</span>
+                          <strong>Paid off {fmtTargetMonthYear(item.payoff_month)}</strong>{" "}
+                          <span className="muted small">
+                            ({fmtMonths(item.payoff_month)} • {fmtUSD(item.interest_paid)} int)
+                          </span>
                         </>
                       ) : (
                         <>
@@ -1046,33 +1097,88 @@ export function CashflowView({
                 ))
               )}
             </div>
+
+            {whatif?.has_debt && (
+              <div className="whatif-box">
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                  <strong style={{ fontSize: 12.5 }}>Payoff Speed Boosters &amp; Strategy Comparison</strong>
+                  <span className="muted small">What extra cash or switching strategy does</span>
+                </div>
+                <div className="whatif-grid num">
+                  {whatif.plus_100 && (
+                    <div className="whatif-pill">
+                      <span className="whatif-pill-title">Add +$100/mo Extra</span>
+                      <span className="whatif-pill-main">
+                        {whatif.plus_100.months_saved > 0
+                          ? `${whatif.plus_100.months_saved} mo faster (${fmtTargetMonthYear(whatif.plus_100.months)})`
+                          : `Done ${fmtTargetMonthYear(whatif.plus_100.months)}`}
+                      </span>
+                      <span className="whatif-pill-sub">
+                        Saves {fmtUSD(whatif.plus_100.interest_saved)} more interest
+                      </span>
+                    </div>
+                  )}
+                  {whatif.plus_250 && (
+                    <div className="whatif-pill">
+                      <span className="whatif-pill-title">Add +$250/mo Extra</span>
+                      <span className="whatif-pill-main">
+                        {whatif.plus_250.months_saved > 0
+                          ? `${whatif.plus_250.months_saved} mo faster (${fmtTargetMonthYear(whatif.plus_250.months)})`
+                          : `Done ${fmtTargetMonthYear(whatif.plus_250.months)}`}
+                      </span>
+                      <span className="whatif-pill-sub">
+                        Saves {fmtUSD(whatif.plus_250.interest_saved)} more interest
+                      </span>
+                    </div>
+                  )}
+                  {whatif.alt_strategy && (
+                    <div className="whatif-pill">
+                      <span className="whatif-pill-title">
+                        vs. {whatif.alt_strategy === "avalanche" ? "Avalanche" : "Snowball"}
+                      </span>
+                      <span className="whatif-pill-main" style={{ color: "var(--text)" }}>
+                        {fmtMonths(whatif.alt_months)} ({fmtUSD(whatif.alt_interest)} int)
+                      </span>
+                      <span className="whatif-pill-sub">
+                        {dp && (whatif.alt_interest ?? 0) < dp.total_interest
+                          ? `Alt saves ${fmtUSD(dp.total_interest - (whatif.alt_interest ?? 0))} more`
+                          : dp && (whatif.alt_interest ?? 0) > dp.total_interest
+                            ? `Current saves ${fmtUSD((whatif.alt_interest ?? 0) - dp.total_interest)}`
+                            : "Identical total cost"}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
 
           <section className="surface">
             <div className="surface-head">
               <div>
-                <h2>Your Next Best Steps</h2>
-                <p className="subcopy">Tailored advice based on your exact bills, interest rates, and credit.</p>
+                <h2>Your Financial Coach</h2>
+                <p className="subcopy">Tailored diagnosis across action plan, health pillars, APR math, and credit.</p>
               </div>
               <div className="segmented-control" id="advice-tabs" role="tablist">
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={adviceTab === "plan"}
-                  className={`seg-btn ${adviceTab === "plan" ? "is-active" : ""}`}
-                  onClick={() => setAdviceTab("plan")}
-                >
-                  Action Plan
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={adviceTab === "credit"}
-                  className={`seg-btn ${adviceTab === "credit" ? "is-active" : ""}`}
-                  onClick={() => setAdviceTab("credit")}
-                >
-                  Build Credit
-                </button>
+                {(
+                  [
+                    ["plan", "Action Plan"],
+                    ["health", "Health Score"],
+                    ["compare", "Pay vs. Invest"],
+                    ["credit", "Build Credit"],
+                  ] as const
+                ).map(([tabId, label]) => (
+                  <button
+                    key={tabId}
+                    type="button"
+                    role="tab"
+                    aria-selected={adviceTab === tabId}
+                    className={`seg-btn ${adviceTab === tabId ? "is-active" : ""}`}
+                    onClick={() => setAdviceTab(tabId)}
+                  >
+                    {label}
+                  </button>
+                ))}
               </div>
             </div>
 
@@ -1089,6 +1195,85 @@ export function CashflowView({
                   );
                 })}
               </div>
+            </div>
+
+            <div className={`advice-pane ${adviceTab === "health" ? "is-active" : ""}`} id="pane-health">
+              {health ? (
+                <>
+                  <div className="health-score-banner">
+                    <div>
+                      <span className="advice-tag" style={{ marginBottom: 2 }}>
+                        Overall Financial Health • {health.months_runway} mo emergency runway
+                      </span>
+                      <div className="health-score-num num">
+                        {health.score} <span className="muted" style={{ fontSize: 15 }}>/ 100 ({health.label})</span>
+                      </div>
+                      <div className="subcopy">{health.next_boost}</div>
+                    </div>
+                  </div>
+                  <div className="health-pillars-grid">
+                    {health.pillars.map((p) => {
+                      const pct = p.max > 0 ? Math.round((p.score / p.max) * 100) : 0;
+                      const barColor = pct >= 75 ? "var(--pos)" : pct >= 45 ? "var(--brand)" : "var(--warn)";
+                      return (
+                        <div key={p.name} className="health-pillar-card">
+                          <div className="health-pillar-top">
+                            <span>{p.name}</span>
+                            <span className="num">
+                              {p.score} / {p.max}
+                            </span>
+                          </div>
+                          <div className="pillar-bar-track">
+                            <div className="pillar-bar-fill" style={{ width: `${pct}%`, background: barColor }} />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              ) : (
+                <div className="empty-state">Calculating your health breakdown...</div>
+              )}
+            </div>
+
+            <div className={`advice-pane ${adviceTab === "compare" ? "is-active" : ""}`} id="pane-compare">
+              {!dvi.length ? (
+                <div className="advice-item tone-good">
+                  <span className="advice-tag">Debt-Free Advantage</span>
+                  <div className="advice-title">100% Focused on Investing</div>
+                  <div className="advice-detail">
+                    With zero active debt balances, every dollar of free cash flow goes straight toward your emergency
+                    reserve and low-cost index funds.
+                  </div>
+                </div>
+              ) : (
+                <div className="dvi-list">
+                  {dvi.map((item, idx) => {
+                    const badgeClass =
+                      item.tone === "danger"
+                        ? "tone-pay"
+                        : item.tone === "warn"
+                          ? "tone-balanced"
+                          : "tone-invest";
+                    return (
+                      <div key={`${item.name}-${idx}`} className="dvi-item">
+                        <div>
+                          <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                            <strong>{item.name}</strong>
+                            <span className="muted small num">
+                              {fmtUSD(item.balance)} @ {item.apr}% APR ({fmtUSD(item.monthly_interest)}/mo int)
+                            </span>
+                          </div>
+                          <div className="advice-detail" style={{ marginTop: 4 }}>
+                            {item.reason}
+                          </div>
+                        </div>
+                        <span className={`dvi-badge ${badgeClass}`}>{item.verdict}</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             <div className={`advice-pane ${adviceTab === "credit" ? "is-active" : ""}`} id="pane-credit">

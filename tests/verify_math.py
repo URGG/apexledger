@@ -342,6 +342,39 @@ def test_api_security_validation_and_headers() -> None:
     assert "403" in sub_dir or "404" in sub_dir, sub_dir
 
 
+def test_health_and_wealth_insights_math() -> None:
+    plan = build_plan_response(
+        {
+            "incomes": [{"label": "Main", "paystub_net": 1950, "frequency": "biweekly"}],
+            "expenses": {"rent": 1350, "utilities": 180, "groceries": 400, "transport": 280, "other": 150},
+            "debts": [
+                {"name": "Visa", "balance": 3200, "apr": 22.9, "min_payment": 95, "category": "credit_card", "credit_limit": 5000},
+                {"name": "Car", "balance": 14500, "apr": 6.2, "min_payment": 310, "category": "auto", "credit_limit": 0},
+            ],
+            "extra_debt_pct": 85,
+            "emergency_fund_current": 500,
+            "emergency_fund_target": 1500,
+            "investing": {"initial": 1000, "monthly_invest": 150, "years": 40, "roll_freed_debt": True},
+        }
+    )
+    h = plan["health"]
+    assert 0 <= h["score"] <= 100 and len(h["pillars"]) == 4, h
+    assert sum(p["score"] for p in h["pillars"]) == h["score"], h
+    b = h["budget_50_30_20"]
+    assert abs((b["needs_pct"] + b["wealth_pct"] + b["flex_pct"]) - 100.0) <= 0.3, b
+
+    dvi = plan["debt_vs_invest"]
+    assert len(dvi) == 2 and dvi[0]["tone"] == "danger" and dvi[1]["tone"] == "good", dvi
+    wi = plan["debt_whatif"]
+    assert wi["has_debt"] and wi["plus_250"]["months"] <= wi["plus_100"]["months"] <= plan["debt_plan"]["months"], wi
+
+    inv = plan["investing"]
+    assert inv["fee_comparison"]["fee_savings_real"] > 0, inv["fee_comparison"]
+    cw = inv["cost_of_waiting"]
+    assert len(cw) == 3 and cw[0]["final_real"] > cw[1]["final_real"] > cw[2]["final_real"], cw
+    assert inv["safe_monthly_real"] > 0 and inv["milestones"][-1]["year"] == 40, inv
+
+
 if __name__ == "__main__":
     test_income_and_debt_math()
     test_execution_and_rebalancer_math()
@@ -352,4 +385,5 @@ if __name__ == "__main__":
     test_execution_and_rebalancer_edge_cases()
     test_phase2_anti_double_counting_and_nn_guards()
     test_api_security_validation_and_headers()
+    test_health_and_wealth_insights_math()
     print("ALL MATHEMATICAL VERIFICATION TESTS PASSED!")
