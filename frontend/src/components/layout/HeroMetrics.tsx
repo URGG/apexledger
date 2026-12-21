@@ -28,7 +28,7 @@ export function HeroMetrics({ plan, targetMix }: HeroMetricsProps) {
 
   const healthScore = health?.score ?? 0;
   const healthBadgeClass =
-    health?.tone === "good" ? "text-pos" : health?.tone === "warn" ? "text-warn" : "text-neg";
+    health?.tone === "good" ? "text-pos" : health?.tone === "warn" ? "text-warn" : "text-brand";
   const healthFillColor =
     health?.tone === "good" ? "var(--pos)" : health?.tone === "warn" ? "var(--warn)" : "var(--brand)";
 
