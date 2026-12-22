@@ -661,8 +661,8 @@ def dispatch_api_post(
         try:
             data = _parse_json_object(raw_body)
             symbol = sanitize_symbol(str(data.get("symbol") or "VTI"))
-            horizon_weeks = _clean_int(data.get("horizon_weeks"), 13, min_val=4, max_val=52)
-            amount = _clean_float(data.get("amount"), 10000.0, min_val=100.0, max_val=10_000_000.0)
+            horizon_weeks = _bounded_int(data.get("horizon_weeks"), 13, lo=4, hi=52, field="horizon_weeks")
+            amount = _finite_float(data.get("amount"), 10000.0, lo=100.0, hi=10_000_000.0, field="amount")
             return HTTPStatus.OK, predict_asset_outlook(symbol, horizon_weeks=horizon_weeks, amount=amount)
         except ValueError as exc:
             return HTTPStatus.BAD_REQUEST, {"error": str(exc)}

@@ -439,6 +439,11 @@ def test_nn_input_gradients_and_predictive_outlook() -> None:
         assert len(out["top_drivers"]) == 4
         assert len(out["fan"]) >= 4 and out["fan"][0]["week"] == 0 and out["fan"][-1]["week"] == 13
         assert len(out["stress_scenarios"]) == 3
+
+        st_p, res_p = dispatch_api_post("/api/predict", json.dumps({"symbol": "TESTX", "horizon_weeks": 26, "amount": 5000}).encode())
+        assert st_p == 200 and res_p["symbol"] == "TESTX" and res_p["horizon_weeks"] == 26, (st_p, res_p)
+        st_bad, _ = dispatch_api_post("/api/predict", json.dumps({"symbol": "../evil", "horizon_weeks": 13, "amount": 5000}).encode())
+        assert st_bad == 400, st_bad
     finally:
         quant_nn.fetch_symbol_history = orig_fetch
         quant_nn.get_market_data = orig_get_mkt
