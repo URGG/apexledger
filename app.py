@@ -29,9 +29,9 @@ from finance_engine import (
     generate_adaptive_guidance,
     simulate_debt_payoff,
 )
-from market_data import get_cached_market_data, get_market_data
+from market_data import get_cached_market_data, get_live_quotes, get_market_data, sanitize_symbol
 from paystub_parser import load_env, parse_paystub_text, parse_paystub_upload
-from quant_nn import run_nn_etf_analysis
+from quant_nn import predict_asset_outlook, run_nn_etf_analysis
 from retirement_simulator import PORTFOLIOS, percentile
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -608,8 +608,17 @@ def dispatch_api_get(path: str, query: str) -> tuple[HTTPStatus, dict[str, Any]]
         qs = parse_qs(query)
         force = qs.get("refresh", ["0"])[0] == "1"
         return HTTPStatus.OK, get_market_and_nn(force_refresh=force)
+    if clean_path == "/api/quotes":
+        qs = parse_qs(query)
+        force = qs.get("refresh", ["0"])[0] == "1"
+        raw_syms = qs.get("symbols", [""])[0]
+        try:
+            symbols = [sanitize_symbol(s) for s in raw_syms.split(",") if s.strip()] if raw_syms else None
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+        return HTTPStatus.OK, get_live_quotes(symbols=symbols, force_refresh=force)
     if clean_path.startswith("/api/"):
-        if clean_path in ("/api/plan", "/api/parse-paystub", "/api/parse-paystub-text"):
+        if clean_path in ("/api/plan", "/api/parse-paystub", "/api/parse-paystub-text", "/api/predict"):
             return HTTPStatus.METHOD_NOT_ALLOWED, {"error": "Method not allowed; use POST."}
         return HTTPStatus.NOT_FOUND, {"error": "API endpoint not found."}
     return None
@@ -646,8 +655,22 @@ def dispatch_api_post(
         engine = _clean_str(data.get("engine"), "client_ocr", max_len=32)
         return HTTPStatus.OK, parse_paystub_text(ocr_text[:MAX_OCR_TEXT_BYTES], engine=engine)
 
+    if clean_path == "/api/predict":
+        if len(raw_body) > MAX_JSON_BYTES:
+            return HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "JSON payload exceeds 512 KB limit."}
+        try:
+            data = _parse_json_object(raw_body)
+            symbol = sanitize_symbol(str(data.get("symbol") or "VTI"))
+            horizon_weeks = _clean_int(data.get("horizon_weeks"), 13, min_val=4, max_val=52)
+            amount = _clean_float(data.get("amount"), 10000.0, min_val=100.0, max_val=10_000_000.0)
+            return HTTPStatus.OK, predict_asset_outlook(symbol, horizon_weeks=horizon_weeks, amount=amount)
+        except ValueError as exc:
+            return HTTPStatus.BAD_REQUEST, {"error": str(exc)}
+        except Exception as exc:
+            return HTTPStatus.BAD_GATEWAY, {"error": f"Unable to fetch market data for prediction ({type(exc).__name__})."}
+
     if clean_path != "/api/plan":
-        if clean_path in ("/api/health", "/api/config", "/api/market"):
+        if clean_path in ("/api/health", "/api/config", "/api/market", "/api/quotes"):
             return HTTPStatus.METHOD_NOT_ALLOWED, {"error": "Method not allowed; use GET."}
         return HTTPStatus.NOT_FOUND, {"error": "Not found"}
 

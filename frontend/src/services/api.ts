@@ -1,9 +1,11 @@
 import type {
+  LiveQuotesPayload,
   MarketPayload,
   OcrCapabilities,
   ParsedPaystubResult,
   PlanResponse,
   PlanState,
+  PredictOutlookResponse,
 } from "../types/planner";
 
 const TESSERACT_CDN_URL = "https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js";
@@ -47,6 +49,31 @@ export async function fetchMarketData(forceRefresh = false): Promise<MarketPaylo
   const res = await fetch(`/api/market${forceRefresh ? "?refresh=1" : ""}`);
   if (!res.ok) {
     throw new Error(`Market server returned HTTP ${res.status}. Click Refresh to retry.`);
+  }
+  return res.json();
+}
+
+export async function fetchLiveQuotes(forceRefresh = false): Promise<LiveQuotesPayload> {
+  const res = await fetch(`/api/quotes${forceRefresh ? "?refresh=1" : ""}`);
+  if (!res.ok) {
+    throw new Error(`Live quote server returned HTTP ${res.status}.`);
+  }
+  return res.json();
+}
+
+export async function runPredictiveModel(
+  symbol: string,
+  horizonWeeks: number,
+  amount: number
+): Promise<PredictOutlookResponse> {
+  const res = await fetch("/api/predict", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ symbol, horizon_weeks: horizonWeeks, amount }),
+  });
+  if (!res.ok) {
+    const errBody = await res.json().catch(() => ({}));
+    throw new Error(errBody.error || `Prediction request failed (HTTP ${res.status}).`);
   }
   return res.json();
 }

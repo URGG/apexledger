@@ -332,8 +332,20 @@ export interface MarketAsset {
   role: string;
   expense: string;
   latest_price: number;
+  prev_close?: number;
+  day_change?: number;
+  day_change_pct?: number;
+  market_state?: string;
+  intraday_points?: MarketPoint[];
   points: MarketPoint[];
   metrics: AssetMetrics;
+}
+
+export interface PredictiveDriver {
+  feature: string;
+  raw_display: string;
+  impact: number;
+  effect: "bullish" | "caution";
 }
 
 export interface NNRanking {
@@ -351,6 +363,74 @@ export interface NNRanking {
   drawdown_52w_pct: number;
   cagr_pct: number;
   sharpe: number;
+  regime?: { label: string; tone: string };
+  top_drivers?: PredictiveDriver[];
+}
+
+export interface LiveQuote {
+  symbol: string;
+  latest_price: number;
+  prev_close: number;
+  day_change: number;
+  day_change_pct: number;
+  market_state: string;
+  intraday_points: MarketPoint[];
+}
+
+export interface LiveQuotesPayload {
+  source: string;
+  fetched_at: string | null;
+  fetched_epoch: number;
+  market_state: string;
+  status: string;
+  quotes: Record<string, LiveQuote>;
+  errors?: string[];
+}
+
+export interface PredictOutlookResponse {
+  symbol: string;
+  name: string;
+  role: string;
+  latest_price: number;
+  horizon_weeks: number;
+  horizon_label: string;
+  amount: number;
+  nn_score: number;
+  regime: { label: string; tone: string };
+  prediction: {
+    bear_ret_pct: number;
+    base_ret_pct: number;
+    bull_ret_pct: number;
+    bear_val: number;
+    base_val: number;
+    bull_val: number;
+  };
+  validation: {
+    oos_directional_accuracy_pct: number;
+    train_samples: number;
+    test_samples: number;
+    purge_gap_weeks: number;
+  };
+  top_drivers: PredictiveDriver[];
+  analogs: Array<{
+    date: string;
+    similarity_pct: number;
+    subsequent_ret_pct: number;
+    projected_val: number;
+  }>;
+  stress_scenarios: Array<{
+    label: string;
+    ret_pct: number;
+    value: number;
+    tone: string;
+  }>;
+  fan: Array<{
+    week: number;
+    label: string;
+    p10_val: number;
+    p50_val: number;
+    p90_val: number;
+  }>;
 }
 
 export interface PortfolioBacktest {

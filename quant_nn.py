@@ -8,10 +8,14 @@ from __future__ import annotations
 
 import math
 import random
+import threading
 from operator import mul
 from typing import Any
 
-from market_data import CORE_ETF_SYMBOLS
+from market_data import CORE_ETF_SYMBOLS, fetch_symbol_history, get_market_data, sanitize_symbol
+
+_PREDICT_LOCK = threading.Lock()
+_PREDICT_BASE_CACHE: dict[tuple[str, int, str], dict[str, Any]] = {}
 
 FEATURE_NAMES = [
     "4W Momentum",
@@ -24,6 +28,7 @@ FEATURE_NAMES = [
     "14W RSI (Norm)",
 ]
 FORWARD_WEEKS = 13
+SUPPORTED_HORIZONS = {4: "1 Month", 13: "3 Months", 26: "6 Months", 52: "1 Year"}
 
 
 def _sample_std(vals: list[float]) -> float:
@@ -119,6 +124,25 @@ class PurePythonMLP:
     def predict(self, x: list[float]) -> float:
         out, _, _ = self.forward_with_cache(x)
         return out
+
+    def input_gradients(self, x: list[float]) -> list[float]:
+        """Compute exact analytical gradient d(output)/d(x_i) via backward pass."""
+        _, acts, _ = self.forward_with_cache(x)
+        delta = [1.0]
+        for l_idx in range(len(self.weights) - 1, -1, -1):
+            w_l = self.weights[l_idx]
+            prev_a = acts[l_idx]
+            in_dim = len(prev_a)
+            next_delta = [0.0] * in_dim
+            for o, d_o in enumerate(delta):
+                row = w_l[o]
+                for i in range(in_dim):
+                    next_delta[i] += d_o * row[i]
+            if l_idx > 0:
+                delta = [next_delta[i] * (1.0 - prev_a[i] * prev_a[i]) for i in range(in_dim)]
+            else:
+                delta = next_delta
+        return delta
 
     def compute_loss_and_grads(
         self,
@@ -236,6 +260,64 @@ def _fit_scaler(xs: list[list[float]]) -> tuple[list[float], list[float]]:
 
 def _apply_scaler(xs: list[list[float]], means: list[float], stds: list[float]) -> list[list[float]]:
     return [[(row[j] - means[j]) / stds[j] for j in range(len(means))] for row in xs]
+
+
+def _classify_regime(raw_feat: list[float]) -> dict[str, str]:
+    """Classify asset regime from 8 trailing price/vol/RSI features."""
+    mom_4, _, _, mom_52, vol_13, _, dd_52, rsi_norm = raw_feat
+    rsi = 50.0 + 50.0 * rsi_norm
+    if dd_52 <= -0.15 and mom_4 > 0.0:
+        return {"label": "Drawdown Recovery", "tone": "info"}
+    if dd_52 <= -0.15:
+        return {"label": "Bear Drawdown", "tone": "warn"}
+    if vol_13 > 0.28:
+        return {"label": "High-Vol Consolidation", "tone": "warn"}
+    if mom_52 > 0.12 and rsi > 68.0:
+        return {"label": "Strong Rally (Extended)", "tone": "info"}
+    if mom_52 > 0.0 and vol_13 <= 0.22:
+        return {"label": "Low-Vol Uptrend", "tone": "good"}
+    return {"label": "Mixed / Neutral", "tone": "info"}
+
+
+def _format_feature_reading(idx: int, val: float) -> str:
+    if idx == 7:
+        return f"RSI {round(50.0 + 50.0 * val, 1)}"
+    return f"{'+' if val >= 0 else ''}{round(val * 100.0, 1)}%"
+
+
+def _explain_prediction(
+    model: PurePythonMLP,
+    raw_feat: list[float],
+    scaled_feat: list[float],
+    limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Compute top input feature attributions pushing the model prediction."""
+    grads = model.input_gradients(scaled_feat)
+    drivers: list[dict[str, Any]] = []
+    for j, (name, g, sx, rx) in enumerate(zip(FEATURE_NAMES, grads, scaled_feat, raw_feat)):
+        contrib = g * sx
+        drivers.append(
+            {
+                "feature": name.replace(" (Norm)", ""),
+                "raw_display": _format_feature_reading(j, rx),
+                "impact": round(contrib, 3),
+                "effect": "bullish" if contrib >= 0 else "caution",
+            }
+        )
+    drivers.sort(key=lambda d: -abs(d["impact"]))
+    return drivers[:limit]
+
+
+def _quantile(sorted_vals: list[float], q: float) -> float:
+    if not sorted_vals:
+        return 0.0
+    pos = max(0.0, min(1.0, q)) * (len(sorted_vals) - 1)
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_vals[lo]
+    w = pos - lo
+    return sorted_vals[lo] * (1.0 - w) + sorted_vals[hi] * w
 
 
 def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
@@ -371,6 +453,8 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
                 "drawdown_52w_pct": round(raw_f[6] * 100.0, 2),
                 "cagr_pct": metrics.get("cagr", 0.0),
                 "sharpe": metrics.get("sharpe", 0.0),
+                "regime": _classify_regime(raw_f),
+                "top_drivers": _explain_prediction(final_model, raw_f, scaled_f, limit=3),
             }
         )
 
@@ -401,4 +485,255 @@ def run_nn_etf_analysis(assets: dict[str, dict[str, Any]]) -> dict[str, Any]:
             "with a 13-week purge gap. Quantitative factor scores are educational research signals—diversified index allocations (e.g., VTI/VXUS/BND) "
             "remain the reliable core for 20–40 year retirement wealth."
         ),
+    }
+
+
+def predict_asset_outlook(
+    symbol: str,
+    horizon_weeks: int = 13,
+    amount: float = 10000.0,
+) -> dict[str, Any]:
+    """Run custom-horizon walk-forward MLP forecast, conformal bands, and analog history."""
+    safe_sym = sanitize_symbol(symbol)
+    h_weeks = int(horizon_weeks) if int(horizon_weeks) in SUPPORTED_HORIZONS else 13
+    amt = max(100.0, min(10_000_000.0, float(amount or 10000.0)))
+
+    target_asset = fetch_symbol_history(safe_sym)
+    target_pts = target_asset.get("points", [])
+    if len(target_pts) < max(90, 52 + h_weeks + 20):
+        raise ValueError(f"Insufficient 10-year trading history for {safe_sym} to train a predictive model.")
+
+    last_date = str(target_pts[-1].get("date", ""))
+    cache_key = (safe_sym, h_weeks, last_date)
+    base: dict[str, Any] | None = None
+    with _PREDICT_LOCK:
+        base = _PREDICT_BASE_CACHE.get(cache_key)
+
+    if base is None:
+        # Combine target asset with tracked core ETFs so the MLP learns broad market factor structure
+        market = get_market_data(force_refresh=False)
+        panel_assets: dict[str, dict[str, Any]] = {safe_sym: target_asset}
+        for s in CORE_ETF_SYMBOLS:
+            if s in market.get("assets", {}) and len(market["assets"][s].get("points", [])) >= 120:
+                panel_assets[s] = market["assets"][s]
+
+        samples: list[dict[str, Any]] = []
+        target_history_rows: list[dict[str, Any]] = []
+
+        for sym, asset_obj in panel_assets.items():
+            pts = asset_obj.get("points", [])
+            prices = [p["adj"] for p in pts]
+            dates = [p["date"] for p in pts]
+            for idx in range(52, len(prices) - h_weeks):
+                feat = extract_feature_vector(prices, idx)
+                if feat is None or prices[idx + h_weeks] <= 0 or not math.isfinite(prices[idx + h_weeks]):
+                    continue
+                fwd_ret = (prices[idx + h_weeks] / prices[idx]) - 1.0
+                vol_anchor = max(feat[4], 0.08)
+                row = {
+                    "date": dates[idx],
+                    "target_date": dates[idx + h_weeks],
+                    "symbol": sym,
+                    "x": feat,
+                    "y": fwd_ret / vol_anchor,
+                    "fwd_ret": fwd_ret,
+                    "vol_anchor": vol_anchor,
+                }
+                samples.append(row)
+                if sym == safe_sym:
+                    target_history_rows.append(row)
+
+        target_prices = [p["adj"] for p in target_pts]
+        target_dates = [p["date"] for p in target_pts]
+        cur_feat = extract_feature_vector(target_prices, len(target_prices) - 1)
+        if cur_feat is None:
+            raise ValueError(f"Unable to compute current technical features for {safe_sym}.")
+
+        samples.sort(key=lambda r: r["date"])
+        unique_dates = sorted({r["date"] for r in samples})
+        split_idx = int(len(unique_dates) * 0.70)
+        test_start_date = unique_dates[split_idx]
+        train_rows = [r for r in samples if r["target_date"] < test_start_date]
+        test_rows = [r for r in samples if r["date"] >= test_start_date]
+        if len(train_rows) < 40 or len(test_rows) < 12:
+            raise ValueError("Not enough purged walk-forward samples for calibration.")
+
+        tr_means, tr_stds = _fit_scaler([r["x"] for r in train_rows])
+        val_model = PurePythonMLP(in_dim=8, h1=12, h2=6, seed=42)
+        val_model.fit(
+            _apply_scaler([r["x"] for r in train_rows], tr_means, tr_stds),
+            [r["y"] for r in train_rows],
+            epochs=50,
+            lr=0.025,
+            l2_reg=3e-3,
+        )
+
+        # Calibrate out-of-sample residual distribution specifically for the requested symbol when enough rows exist
+        sym_test_rows = [r for r in test_rows if r["symbol"] == safe_sym]
+        cal_rows = sym_test_rows if len(sym_test_rows) >= 12 else test_rows
+        cal_scaled = _apply_scaler([r["x"] for r in cal_rows], tr_means, tr_stds)
+        residuals: list[float] = []
+        dir_hits = 0
+        for r, sx in zip(cal_rows, cal_scaled):
+            pred_ret = val_model.predict(sx) * r["vol_anchor"]
+            act_ret = r["fwd_ret"]
+            residuals.append(act_ret - pred_ret)
+            if (pred_ret >= 0 and act_ret >= 0) or (pred_ret < 0 and act_ret < 0):
+                dir_hits += 1
+
+        residuals.sort()
+        q10_err = _quantile(residuals, 0.10)
+        q90_err = _quantile(residuals, 0.90)
+        oos_hit_pct = round((dir_hits / max(1, len(cal_rows))) * 100.0, 1)
+
+        # Refit final model on all available samples up to today
+        all_means, all_stds = _fit_scaler([r["x"] for r in samples])
+        final_model = PurePythonMLP(in_dim=8, h1=12, h2=6, seed=42)
+        final_model.fit(
+            _apply_scaler([r["x"] for r in samples], all_means, all_stds),
+            [r["y"] for r in samples],
+            epochs=55,
+            lr=0.025,
+            l2_reg=3e-3,
+        )
+
+        scaled_cur = _apply_scaler([cur_feat], all_means, all_stds)[0]
+        raw_pred = final_model.predict(scaled_cur)
+        cur_vol_anchor = max(cur_feat[4], 0.08)
+        base_ret = raw_pred * cur_vol_anchor
+        p10_ret = max(-0.85, base_ret + q10_err)
+        p50_ret = base_ret
+        p90_ret = max(p50_ret + 0.01, base_ret + q90_err)
+
+        exponent = max(-50.0, min(50.0, -2.2 * raw_pred))
+        nn_score = round(100.0 / (1.0 + math.exp(exponent)), 1)
+
+        # Nearest-neighbor historical feature analogs (spaced >= 6 months apart)
+        cur_norm = math.sqrt(sum(v * v for v in scaled_cur)) or 1.0
+        scored_analogs: list[tuple[float, dict[str, Any]]] = []
+        if target_history_rows:
+            hist_scaled = _apply_scaler([r["x"] for r in target_history_rows], all_means, all_stds)
+            for row, hx in zip(target_history_rows, hist_scaled):
+                if row["target_date"] > target_dates[-1]:
+                    continue
+                h_norm = math.sqrt(sum(v * v for v in hx)) or 1.0
+                cos_sim = sum(a * b for a, b in zip(scaled_cur, hx)) / (cur_norm * h_norm)
+                scored_analogs.append((cos_sim, row))
+
+        scored_analogs.sort(key=lambda pair: -pair[0])
+        chosen_analogs_base: list[dict[str, Any]] = []
+        chosen_months: list[int] = []
+        for sim, row in scored_analogs:
+            yr, mo, _ = map(int, row["date"].split("-"))
+            ym = yr * 12 + mo
+            if any(abs(ym - prev_ym) < 6 for prev_ym in chosen_months):
+                continue
+            chosen_months.append(ym)
+            chosen_analogs_base.append(
+                {
+                    "date": row["date"],
+                    "similarity_pct": round(max(0.0, min(99.9, (sim + 1.0) * 50.0)), 1),
+                    "fwd_ret": row["fwd_ret"],
+                }
+            )
+            if len(chosen_analogs_base) >= 3:
+                break
+
+        horizon_rets = sorted(r["fwd_ret"] for r in target_history_rows) if target_history_rows else [p50_ret]
+        base = {
+            "p10_ret": p10_ret,
+            "p50_ret": p50_ret,
+            "p90_ret": p90_ret,
+            "nn_score": nn_score,
+            "regime": _classify_regime(cur_feat),
+            "validation": {
+                "oos_directional_accuracy_pct": oos_hit_pct,
+                "train_samples": len(train_rows),
+                "test_samples": len(cal_rows),
+                "purge_gap_weeks": h_weeks,
+            },
+            "top_drivers": _explain_prediction(final_model, cur_feat, scaled_cur, limit=4),
+            "analogs_base": chosen_analogs_base,
+            "stress_rets": (horizon_rets[0], _quantile(horizon_rets, 0.50), _quantile(horizon_rets, 0.90)),
+        }
+        with _PREDICT_LOCK:
+            if len(_PREDICT_BASE_CACHE) > 64:
+                _PREDICT_BASE_CACHE.clear()
+            _PREDICT_BASE_CACHE[cache_key] = base
+
+    p10_ret = base["p10_ret"]
+    p50_ret = base["p50_ret"]
+    p90_ret = base["p90_ret"]
+    steps = [0, max(1, h_weeks // 4), max(2, h_weeks // 2), max(3, (3 * h_weeks) // 4), h_weeks]
+    fan = []
+    for wk in sorted(set(steps)):
+        frac = wk / h_weeks
+        sqrt_frac = math.sqrt(frac)
+        v50 = amt * (1.0 + p50_ret * frac)
+        spread_lo = (p50_ret - p10_ret) * sqrt_frac
+        spread_hi = (p90_ret - p50_ret) * sqrt_frac
+        fan.append(
+            {
+                "week": wk,
+                "label": "Now" if wk == 0 else f"Wk {wk}",
+                "p10_val": round(amt * (1.0 + p50_ret * frac - spread_lo), 0),
+                "p50_val": round(v50, 0),
+                "p90_val": round(amt * (1.0 + p50_ret * frac + spread_hi), 0),
+            }
+        )
+
+    chosen_analogs = [
+        {
+            "date": a["date"],
+            "similarity_pct": a["similarity_pct"],
+            "subsequent_ret_pct": round(a["fwd_ret"] * 100.0, 2),
+            "projected_val": round(amt * (1.0 + a["fwd_ret"]), 0),
+        }
+        for a in base["analogs_base"]
+    ]
+    worst_ret, med_ret, bull_ret = base["stress_rets"]
+    stress_scenarios = [
+        {
+            "label": "Worst Historical Crash",
+            "ret_pct": round(worst_ret * 100.0, 1),
+            "value": round(amt * (1.0 + worst_ret), 0),
+            "tone": "danger",
+        },
+        {
+            "label": "Historical Median",
+            "ret_pct": round(med_ret * 100.0, 1),
+            "value": round(amt * (1.0 + med_ret), 0),
+            "tone": "info",
+        },
+        {
+            "label": "Strong Bull Window",
+            "ret_pct": round(bull_ret * 100.0, 1),
+            "value": round(amt * (1.0 + bull_ret), 0),
+            "tone": "good",
+        },
+    ]
+
+    return {
+        "symbol": safe_sym,
+        "name": target_asset.get("name", safe_sym),
+        "role": target_asset.get("role", "Market Asset"),
+        "latest_price": target_asset.get("latest_price", 0.0),
+        "horizon_weeks": h_weeks,
+        "horizon_label": SUPPORTED_HORIZONS[h_weeks],
+        "amount": round(amt, 2),
+        "nn_score": base["nn_score"],
+        "regime": base["regime"],
+        "prediction": {
+            "bear_ret_pct": round(p10_ret * 100.0, 2),
+            "base_ret_pct": round(p50_ret * 100.0, 2),
+            "bull_ret_pct": round(p90_ret * 100.0, 2),
+            "bear_val": round(amt * (1.0 + p10_ret), 0),
+            "base_val": round(amt * (1.0 + p50_ret), 0),
+            "bull_val": round(amt * (1.0 + p90_ret), 0),
+        },
+        "validation": base["validation"],
+        "top_drivers": base["top_drivers"],
+        "analogs": chosen_analogs,
+        "stress_scenarios": stress_scenarios,
+        "fan": fan,
     }

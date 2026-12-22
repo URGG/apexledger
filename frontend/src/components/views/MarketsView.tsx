@@ -1,11 +1,12 @@
-import { useRef } from "react";
-import type { MarketPayload } from "../../types/planner";
+import { useEffect, useRef, useState } from "react";
+import type { MarketPayload, PredictOutlookResponse } from "../../types/planner";
 import type { ChartPalette } from "../../hooks/useElementSize";
 import { ETF_XRAY_INFO } from "../../data/presets";
 import { aiSignalMeta, fmtUSD, fmtUSDExact } from "../../utils/format";
 import { TipButton } from "../common/Tooltip";
 import { EtfPriceChart } from "../charts/EtfPriceChart";
 import { BacktestRaceChart } from "../charts/BacktestRaceChart";
+import { PredictFanChart } from "../charts/PredictFanChart";
 import { Sparkline } from "../charts/Sparkline";
 
 interface MarketsViewProps {
@@ -13,54 +14,130 @@ interface MarketsViewProps {
   marketPayload: MarketPayload | null;
   statusMessage: string;
   loading: boolean;
+  autoLive: boolean;
+  marketState: string;
+  lastQuoteTime: string | null;
   selectedSymbol: string;
   timeframe: string;
   palette: ChartPalette;
   onSelectSymbol: (sym: string) => void;
   onTimeframeChange: (tf: string) => void;
+  onToggleAutoLive: () => void;
   onRefresh: () => void;
+  onRunPredict: (symbol: string, horizonWeeks: number, amount: number) => Promise<PredictOutlookResponse>;
 }
+
+const QUICK_PREDICT_SYMS = ["VTI", "QQQ", "VXUS", "BND", "SPY", "AAPL", "MSFT", "NVDA"];
+const HORIZON_OPTIONS = [
+  { weeks: 4, label: "1M" },
+  { weeks: 13, label: "3M" },
+  { weeks: 26, label: "6M" },
+  { weeks: 52, label: "1Y" },
+] as const;
 
 export function MarketsView({
   active,
   marketPayload,
   statusMessage,
   loading,
+  autoLive,
+  marketState,
+  lastQuoteTime,
   selectedSymbol,
   timeframe,
   palette,
   onSelectSymbol,
   onTimeframeChange,
+  onToggleAutoLive,
   onRefresh,
+  onRunPredict,
 }: MarketsViewProps) {
   const chartSectionRef = useRef<HTMLDivElement>(null);
+  const [predSym, setPredSym] = useState("VTI");
+  const [predHorizon, setPredHorizon] = useState(13);
+  const [predAmount, setPredAmount] = useState(10000);
+  const [predResult, setPredResult] = useState<PredictOutlookResponse | null>(null);
+  const [predLoading, setPredLoading] = useState(false);
+  const [predError, setPredError] = useState<string | null>(null);
+  const predBootedRef = useRef(false);
+
+  const executePredict = async (sym = predSym, horizon = predHorizon, amt = predAmount) => {
+    const cleaned = sym.trim().toUpperCase();
+    if (!cleaned) return;
+    setPredLoading(true);
+    setPredError(null);
+    try {
+      const res = await onRunPredict(cleaned, horizon, amt);
+      setPredResult(res);
+    } catch (err) {
+      setPredError(err instanceof Error ? err.message : "Prediction failed.");
+    } finally {
+      setPredLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (active && !predBootedRef.current && marketPayload?.assets?.VTI) {
+      predBootedRef.current = true;
+      executePredict("VTI", 13, 10000);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, marketPayload]);
+
   const assets = marketPayload?.assets || {};
   const assetList = Object.values(assets);
   const nn = marketPayload?.nn;
   const backtests = marketPayload?.portfolio_backtests || [];
 
-  const nnBySym: Record<string, { nn_score: number }> = {};
+  const nnBySym: Record<string, NonNullable<NonNullable<MarketPayload["nn"]>["rankings"]>[number]> = {};
   (nn?.rankings || []).forEach((r) => {
     nnBySym[r.symbol] = r;
   });
 
   const activeAsset = assets[selectedSymbol] || assetList[0] || null;
+  const activeNn = activeAsset ? nnBySym[activeAsset.symbol] : undefined;
+
+  const marketStateLabel =
+    marketState === "REGULAR"
+      ? "Market Open • Live"
+      : marketState === "PRE"
+        ? "Pre-Market • Live"
+        : marketState === "POST"
+          ? "After Hours • Live"
+          : "Market Closed • Last Close";
+  const isSessionLive = marketState === "REGULAR" || marketState === "PRE" || marketState === "POST";
 
   return (
     <section className={`app-view ${active ? "is-active" : ""}`} id="view-markets" role="tabpanel">
       <div className="market-banner">
-        <span className="subcopy" id="market-status-text" aria-live="polite">
-          {statusMessage}
-        </span>
-        <button
-          type="button"
-          id="refresh-market-btn"
-          className="soft-btn"
-          disabled={loading}
-          onClick={onRefresh}
-        >
-          {loading ? "Refreshing..." : "Refresh Live Quotes"}
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span className={`live-status-pill ${isSessionLive ? "is-live" : ""}`} id="market-session-badge">
+            <span className={`live-dot ${isSessionLive ? "is-pulsing" : ""}`} />
+            {marketStateLabel}
+          </span>
+          <span className="subcopy num" id="market-status-text" aria-live="polite" style={{ margin: 0 }}>
+            {lastQuoteTime ? `Quotes synced ${lastQuoteTime}` : statusMessage}
+          </span>
+        </div>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+          <button
+            type="button"
+            id="toggle-auto-live-btn"
+            className={autoLive ? "primary-soft-btn" : "soft-btn"}
+            onClick={onToggleAutoLive}
+          >
+            {autoLive ? "Auto-Live: ON (20s)" : "Auto-Live: OFF"}
+          </button>
+          <button
+            type="button"
+            id="refresh-market-btn"
+            className="soft-btn"
+            disabled={loading}
+            onClick={onRefresh}
+          >
+            {loading ? "Refreshing..." : "Refresh Live Quotes"}
+          </button>
+        </div>
       </div>
 
       <div className="split-layout">
@@ -69,7 +146,7 @@ export function MarketsView({
             <div className="surface-head">
               <div>
                 <h2>Core Index Funds &amp; ETFs</h2>
-                <p className="subcopy">Tap any fund to view its live chart, historical drops, and model rank.</p>
+                <p className="subcopy">Tap any fund to view its live chart, intraday move, and model drivers.</p>
               </div>
             </div>
             <div id="watchlist-container" className="watchlist-grid">
@@ -77,8 +154,10 @@ export function MarketsView({
                 <div className="empty-state">Unable to load ETF quotes while offline.</div>
               ) : (
                 assetList.map((a) => {
+                  const dayPct = a.day_change_pct ?? null;
                   const ret1y = a.metrics?.ret_1y ?? null;
-                  const isUp = (ret1y ?? 0) >= 0;
+                  const displayPct = dayPct !== null && timeframe === "1d" ? dayPct : ret1y;
+                  const isUp = (displayPct ?? 0) >= 0;
                   const nnInfo = nnBySym[a.symbol];
                   return (
                     <button
@@ -97,8 +176,12 @@ export function MarketsView({
                       <Sparkline points={a.points} isUp={isUp} palette={palette} />
                       <div className="watch-price-col num">
                         <span className="watch-price">{fmtUSDExact(a.latest_price)}</span>
-                        <span className={`watch-ret ${isUp ? "text-pos" : "text-neg"}`}>
-                          {ret1y !== null ? `${isUp ? "+" : ""}${ret1y}% 1Y` : "—"}
+                        <span className={`watch-ret ${(dayPct ?? ret1y ?? 0) >= 0 ? "text-pos" : "text-neg"}`}>
+                          {dayPct !== null
+                            ? `${dayPct >= 0 ? "+" : ""}${dayPct}% today`
+                            : ret1y !== null
+                              ? `${ret1y >= 0 ? "+" : ""}${ret1y}% 1Y`
+                              : "—"}
                         </span>
                       </div>
                     </button>
@@ -107,17 +190,6 @@ export function MarketsView({
               )}
             </div>
           </section>
-        </div>
-
-        <div className="col-stack">
-          <div ref={chartSectionRef}>
-            <EtfPriceChart
-              asset={activeAsset}
-              timeframe={timeframe}
-              onTimeframeChange={onTimeframeChange}
-              palette={palette}
-            />
-          </div>
 
           {activeAsset && ETF_XRAY_INFO[activeAsset.symbol] && (
             <section className="surface">
@@ -141,8 +213,264 @@ export function MarketsView({
               <p className="subcopy" style={{ marginTop: 10 }}>
                 <strong>Portfolio Fit:</strong> {ETF_XRAY_INFO[activeAsset.symbol].bestFor}
               </p>
+
+              {activeNn?.top_drivers && activeNn.top_drivers.length > 0 && (
+                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--hairline)" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+                    <strong style={{ fontSize: 12.5 }}>Why AI Scored {activeAsset.symbol} ({activeNn.nn_score})</strong>
+                    {activeNn.regime && <span className="pill">{activeNn.regime.label}</span>}
+                  </div>
+                  <div className="driver-mini-list">
+                    {activeNn.top_drivers.map((d) => (
+                      <div key={d.feature} className="driver-mini-row">
+                        <span>
+                          {d.feature} <span className="muted num">({d.raw_display})</span>
+                        </span>
+                        <span className={`signal-badge ${d.effect === "bullish" ? "tone-pos" : "tone-warn"}`}>
+                          {d.effect === "bullish" ? "Tailwind" : "Headwind"}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </section>
           )}
+        </div>
+
+        <div className="col-stack">
+          <div ref={chartSectionRef}>
+            <EtfPriceChart
+              asset={activeAsset}
+              timeframe={timeframe}
+              onTimeframeChange={onTimeframeChange}
+              palette={palette}
+            />
+          </div>
+
+          <section className="surface" id="predict-lab-card">
+            <div className="surface-head">
+              <div>
+                <h2>Predictive Model Simulator (Walk-Forward MLP)</h2>
+                <p className="subcopy">
+                  Run a purged walk-forward neural network forecast on any US stock or ETF with out-of-sample calibrated
+                  uncertainty bands &amp; historical pattern analogs.
+                </p>
+              </div>
+              {predResult && (
+                <span className="pill num" id="pred-oos-pill">
+                  OOS Hit Rate: {predResult.validation.oos_directional_accuracy_pct}%
+                </span>
+              )}
+            </div>
+
+            <div className="pred-controls">
+              <label style={{ minWidth: 110, flex: "1 1 110px" }}>
+                Ticker Symbol
+                <input
+                  type="text"
+                  id="pred-symbol-input"
+                  value={predSym}
+                  maxLength={10}
+                  placeholder="VTI, QQQ, AAPL..."
+                  onChange={(e) => setPredSym(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") executePredict(predSym, predHorizon, predAmount);
+                  }}
+                />
+              </label>
+
+              <div>
+                <span style={{ display: "block", fontSize: 12, fontWeight: 600, color: "var(--text-secondary)", marginBottom: 5 }}>
+                  Forecast Horizon
+                </span>
+                <div className="segmented-control" id="pred-horizon-tabs" role="tablist">
+                  {HORIZON_OPTIONS.map((h) => (
+                    <button
+                      key={h.weeks}
+                      type="button"
+                      role="tab"
+                      aria-selected={predHorizon === h.weeks}
+                      data-horizon={h.weeks}
+                      className={`seg-btn ${predHorizon === h.weeks ? "is-active" : ""}`}
+                      onClick={() => {
+                        setPredHorizon(h.weeks);
+                        executePredict(predSym, h.weeks, predAmount);
+                      }}
+                    >
+                      {h.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label style={{ minWidth: 120, flex: "1 1 120px" }}>
+                Test Amount ($)
+                <input
+                  type="number"
+                  id="pred-amount-input"
+                  min={100}
+                  step={500}
+                  value={predAmount}
+                  onChange={(e) => setPredAmount(Math.max(100, Number(e.target.value || 10000)))}
+                />
+              </label>
+
+              <button
+                type="button"
+                id="run-predict-btn"
+                className="btn-primary"
+                style={{ alignSelf: "end", height: 34 }}
+                disabled={predLoading}
+                onClick={() => executePredict(predSym, predHorizon, predAmount)}
+              >
+                {predLoading ? "Training..." : "Run Prediction"}
+              </button>
+            </div>
+
+            <div className="pred-chips">
+              {QUICK_PREDICT_SYMS.map((sym) => (
+                <button
+                  key={sym}
+                  type="button"
+                  className={`pred-chip ${predSym === sym ? "is-active" : ""}`}
+                  onClick={() => {
+                    setPredSym(sym);
+                    executePredict(sym, predHorizon, predAmount);
+                  }}
+                >
+                  {sym}
+                </button>
+              ))}
+            </div>
+
+            {predError && (
+              <div className="auth-msg is-error" style={{ marginTop: 10 }}>
+                {predError}
+              </div>
+            )}
+
+            {predResult && (
+              <div id="predict-output" style={{ marginTop: 14 }}>
+                <div className="pred-meta-bar">
+                  <div>
+                    <strong style={{ fontSize: 15 }}>
+                      {predResult.symbol} — {predResult.name}
+                    </strong>{" "}
+                    <span className="muted small num">(${predResult.latest_price.toFixed(2)})</span>
+                  </div>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    <span className="signal-badge tone-brand">{predResult.regime.label}</span>
+                    <span className="nn-score-pill">AI Signal {predResult.nn_score}</span>
+                  </div>
+                </div>
+
+                <div className="pred-summary-grid num">
+                  <div className="pred-scenario-card">
+                    <span className="muted small">Bear Case (10th %ile)</span>
+                    <strong className="text-neg" style={{ fontSize: 17 }}>
+                      {predResult.prediction.bear_ret_pct >= 0 ? "+" : ""}
+                      {predResult.prediction.bear_ret_pct}%
+                    </strong>
+                    <span className="small muted">{fmtUSD(predResult.prediction.bear_val)}</span>
+                  </div>
+                  <div className="pred-scenario-card is-base">
+                    <span className="muted small">MLP Base Forecast ({predResult.horizon_label})</span>
+                    <strong className={predResult.prediction.base_ret_pct >= 0 ? "text-pos" : "text-neg"} style={{ fontSize: 18 }}>
+                      {predResult.prediction.base_ret_pct >= 0 ? "+" : ""}
+                      {predResult.prediction.base_ret_pct}%
+                    </strong>
+                    <strong className="small">{fmtUSD(predResult.prediction.base_val)}</strong>
+                  </div>
+                  <div className="pred-scenario-card">
+                    <span className="muted small">Bull Case (90th %ile)</span>
+                    <strong className="text-pos" style={{ fontSize: 17 }}>
+                      {predResult.prediction.bull_ret_pct >= 0 ? "+" : ""}
+                      {predResult.prediction.bull_ret_pct}%
+                    </strong>
+                    <span className="small muted">{fmtUSD(predResult.prediction.bull_val)}</span>
+                  </div>
+                </div>
+
+                <PredictFanChart result={predResult} palette={palette} />
+
+                <div className="pred-split">
+                  <div>
+                    <strong style={{ display: "block", fontSize: 12.5, marginBottom: 8 }}>
+                      Top Model Drivers (Gradient Attribution)
+                    </strong>
+                    <div className="driver-list">
+                      {predResult.top_drivers.map((d) => {
+                        const width = Math.min(100, Math.max(14, Math.round(Math.abs(d.impact) * 140)));
+                        return (
+                          <div key={d.feature} className="driver-row">
+                            <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12 }}>
+                              <span>
+                                {d.feature} <span className="muted num">({d.raw_display})</span>
+                              </span>
+                              <strong className={d.effect === "bullish" ? "text-pos" : "text-warn"}>
+                                {d.effect === "bullish" ? "+ Bullish" : "− Caution"}
+                              </strong>
+                            </div>
+                            <div className="driver-bar-track">
+                              <div
+                                className="driver-bar-fill"
+                                style={{
+                                  width: `${width}%`,
+                                  background: d.effect === "bullish" ? "var(--pos)" : "var(--warn)",
+                                }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div>
+                    <strong style={{ display: "block", fontSize: 12.5, marginBottom: 8 }}>
+                      Historical Similar Setups &amp; 10Y Stress Test
+                    </strong>
+                    <div className="driver-list">
+                      {predResult.analogs.map((a) => (
+                        <div key={a.date} className="analog-row num">
+                          <span>
+                            <strong>{a.date}</strong>{" "}
+                            <span className="muted small">({a.similarity_pct}% pattern match)</span>
+                          </span>
+                          <span className={a.subsequent_ret_pct >= 0 ? "text-pos" : "text-neg"}>
+                            <strong>
+                              {a.subsequent_ret_pct >= 0 ? "+" : ""}
+                              {a.subsequent_ret_pct}%
+                            </strong>{" "}
+                            <span className="muted small">({fmtUSD(a.projected_val)})</span>
+                          </span>
+                        </div>
+                      ))}
+                      <div className="stress-grid num">
+                        {predResult.stress_scenarios.map((s) => (
+                          <div key={s.label} className="stress-pill">
+                            <span className="muted" style={{ fontSize: 10.5 }}>{s.label}</span>
+                            <strong className={s.ret_pct >= 0 ? "text-pos" : "text-neg"}>
+                              {s.ret_pct >= 0 ? "+" : ""}
+                              {s.ret_pct}% ({fmtUSD(s.value)})
+                            </strong>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="subcopy" style={{ marginTop: 10, fontSize: 11.5 }}>
+                  Educational quantitative forecast trained on 10Y causal price/volatility/RSI factors with{" "}
+                  {predResult.validation.purge_gap_weeks}-week purge gap ({predResult.validation.train_samples} train /{" "}
+                  {predResult.validation.test_samples} unseen test rows). Markets are uncertain; forecasts are statistical
+                  scenarios, not financial advice.
+                </p>
+              </div>
+            )}
+          </section>
 
           <section className="surface">
             <div className="surface-head">

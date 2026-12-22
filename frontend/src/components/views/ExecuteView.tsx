@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BrokerageId, InvestStyle, PlanResponse, PlanState, TargetPortfolio } from "../../types/planner";
+import type { BrokerageId, InvestStyle, LiveQuotesPayload, PlanResponse, PlanState, TargetPortfolio } from "../../types/planner";
 import {
   BROKERAGE_PLAYBOOKS,
   BROKER_OPTIONS,
@@ -14,11 +14,12 @@ interface ExecuteViewProps {
   active: boolean;
   state: PlanState;
   plan: PlanResponse | null;
+  liveQuotes?: LiveQuotesPayload | null;
   onUpdateState: (updater: (prev: PlanState) => PlanState) => void;
   onMarkRebManual: () => void;
 }
 
-export function ExecuteView({ active, state, plan, onUpdateState, onMarkRebManual }: ExecuteViewProps) {
+export function ExecuteView({ active, state, plan, liveQuotes, onUpdateState, onMarkRebManual }: ExecuteViewProps) {
   const [copyLabel, setCopyLabel] = useState("Copy Order List");
   const execCfg = state.investing.execution;
   const execPlan = plan?.execution;
@@ -271,21 +272,25 @@ export function ExecuteView({ active, state, plan, onUpdateState, onMarkRebManua
                   </tr>
                 </thead>
                 <tbody id="order-ticket-body">
-                  {(execPlan?.orders || []).map((o) => (
-                    <tr key={o.symbol}>
-                      <td>
-                        <strong>{o.symbol}</strong>
-                        <br />
-                        <span className="muted small">{o.name}</span>
-                      </td>
-                      <td>{o.weight_pct}%</td>
-                      <td>{o.live_price ? fmtUSDExact(o.live_price) : "—"}</td>
-                      <td>{o.est_shares !== null ? o.est_shares.toFixed(3) : "—"}</td>
-                      <td>
-                        <strong className="text-pos">{fmtUSDExact(o.dollars)}</strong>
-                      </td>
-                    </tr>
-                  ))}
+                  {(execPlan?.orders || []).map((o) => {
+                    const livePx = liveQuotes?.quotes?.[o.symbol]?.latest_price ?? o.live_price;
+                    const estSh = livePx && livePx > 0 ? o.dollars / livePx : o.est_shares;
+                    return (
+                      <tr key={o.symbol}>
+                        <td>
+                          <strong>{o.symbol}</strong>
+                          <br />
+                          <span className="muted small">{o.name}</span>
+                        </td>
+                        <td>{o.weight_pct}%</td>
+                        <td>{livePx ? fmtUSDExact(livePx) : "—"}</td>
+                        <td>{estSh !== null ? estSh.toFixed(3) : "—"}</td>
+                        <td>
+                          <strong className="text-pos">{fmtUSDExact(o.dollars)}</strong>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@supabase/supabase-js";
-import type { MainViewId, MarketPayload, PlanResponse, PlanState } from "./types/planner";
+import type { LiveQuotesPayload, MainViewId, MarketPayload, PlanResponse, PlanState } from "./types/planner";
 import { DEFAULT_EXECUTION, PRESETS, type PresetKey } from "./data/presets";
 import { useThemePalette } from "./hooks/useElementSize";
-import { calculatePlan, fetchMarketData } from "./services/api";
+import { calculatePlan, fetchLiveQuotes, fetchMarketData, runPredictiveModel } from "./services/api";
 import { getRedirectAuthError, initCloud, loadUserPlan, saveUserPlan } from "./services/cloud";
 import { TooltipProvider } from "./components/common/Tooltip";
 import { Header } from "./components/layout/Header";
@@ -89,6 +89,9 @@ export function App() {
   const [planError, setPlanError] = useState<string | null>(null);
 
   const [marketPayload, setMarketPayload] = useState<MarketPayload | null>(null);
+  const [liveQuotes, setLiveQuotes] = useState<LiveQuotesPayload | null>(null);
+  const [autoLive, setAutoLive] = useState(true);
+  const [lastQuoteTime, setLastQuoteTime] = useState<string | null>(null);
   const [marketStatus, setMarketStatus] = useState("Loading live market data...");
   const [marketLoading, setMarketLoading] = useState(false);
   const [selectedSymbol, setSelectedSymbol] = useState("VTI");
@@ -184,6 +187,18 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [planState, executePlanRequest]);
 
+  const loadQuotes = useCallback(async (force = false) => {
+    try {
+      const q = await fetchLiveQuotes(force);
+      if (Object.keys(q.quotes || {}).length) {
+        setLiveQuotes(q);
+        setLastQuoteTime(new Date().toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+      }
+    } catch {
+      // Non-blocking background quote poll
+    }
+  }, []);
+
   const loadMarket = useCallback(async (force = false) => {
     setMarketLoading(true);
     if (force) setMarketStatus("Fetching live Yahoo Finance quotes & updating model...");
@@ -201,6 +216,38 @@ export function App() {
       setMarketLoading(false);
     }
   }, []);
+
+  useEffect(() => {
+    if (!autoLive || (activeView !== "markets" && activeView !== "execute")) return;
+    loadQuotes(false);
+    const id = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        loadQuotes(false);
+      }
+    }, 20000);
+    return () => window.clearInterval(id);
+  }, [autoLive, activeView, loadQuotes]);
+
+  const mergedMarketPayload = useMemo<MarketPayload | null>(() => {
+    if (!marketPayload) return null;
+    if (!liveQuotes?.quotes) return marketPayload;
+    const nextAssets: MarketPayload["assets"] = {};
+    for (const [sym, asset] of Object.entries(marketPayload.assets || {})) {
+      const q = liveQuotes.quotes[sym];
+      nextAssets[sym] = q
+        ? {
+            ...asset,
+            latest_price: q.latest_price,
+            prev_close: q.prev_close,
+            day_change: q.day_change,
+            day_change_pct: q.day_change_pct,
+            market_state: q.market_state,
+            intraday_points: q.intraday_points,
+          }
+        : asset;
+    }
+    return { ...marketPayload, assets: nextAssets };
+  }, [marketPayload, liveQuotes]);
 
   const syncFromCloudOrSeed = useCallback(async (cloudUser: User | null) => {
     if (!cloudUser) return;
@@ -236,9 +283,10 @@ export function App() {
     }
   }, []);
 
-  // Parallel boot: market fetch + Supabase auth initialization
+  // Parallel boot: market + live quote fetch + Supabase auth initialization
   useEffect(() => {
     loadMarket(false);
+    loadQuotes(false);
 
     let alive = true;
     const redirErr = getRedirectAuthError();
@@ -267,7 +315,7 @@ export function App() {
     return () => {
       alive = false;
     };
-  }, [loadMarket, syncFromCloudOrSeed]);
+  }, [loadMarket, loadQuotes, syncFromCloudOrSeed]);
 
   const handleUpdateState = useCallback(
     (updater: (prev: PlanState) => PlanState) => {
@@ -369,6 +417,7 @@ export function App() {
           active={activeView === "execute"}
           state={planState}
           plan={planResp}
+          liveQuotes={liveQuotes}
           onUpdateState={handleUpdateState}
           onMarkRebManual={() => {
             rebManualRef.current = true;
@@ -377,15 +426,23 @@ export function App() {
 
         <MarketsView
           active={activeView === "markets"}
-          marketPayload={marketPayload}
+          marketPayload={mergedMarketPayload}
           statusMessage={marketStatus}
           loading={marketLoading}
+          autoLive={autoLive}
+          marketState={liveQuotes?.market_state || "CLOSED"}
+          lastQuoteTime={lastQuoteTime}
           selectedSymbol={selectedSymbol}
           timeframe={selectedTimeframe}
           palette={palette}
           onSelectSymbol={setSelectedSymbol}
           onTimeframeChange={setSelectedTimeframe}
-          onRefresh={() => loadMarket(true)}
+          onToggleAutoLive={() => setAutoLive((prev) => !prev)}
+          onRefresh={() => {
+            loadMarket(true);
+            loadQuotes(true);
+          }}
+          onRunPredict={runPredictiveModel}
         />
 
         <ForecastView

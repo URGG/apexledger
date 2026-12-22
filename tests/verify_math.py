@@ -28,9 +28,9 @@ from finance_engine import (
     generate_adaptive_guidance,
     simulate_debt_payoff,
 )
-from market_data import compute_series_metrics
+from market_data import compute_series_metrics, sanitize_symbol
 from paystub_parser import extract_paystub_fields, parse_paystub_upload
-from quant_nn import PurePythonMLP, extract_feature_vector, run_nn_etf_analysis
+from quant_nn import PurePythonMLP, extract_feature_vector, predict_asset_outlook, run_nn_etf_analysis
 
 
 def test_income_and_debt_math() -> None:
@@ -375,6 +375,75 @@ def test_health_and_wealth_insights_math() -> None:
     assert inv["safe_monthly_real"] > 0 and inv["milestones"][-1]["year"] == 40, inv
 
 
+def test_nn_input_gradients_and_predictive_outlook() -> None:
+    # 1) Exact input_gradients vs finite differences (d yhat / d x_j)
+    mlp = PurePythonMLP(in_dim=8, h1=8, h2=4, seed=7)
+    xs = [[(i * 0.03 + j * 0.07) % 1.0 - 0.5 for j in range(8)] for i in range(18)]
+    ys = [sum(x[:3]) * 0.4 for x in xs]
+    mlp.fit(xs, ys, epochs=10, lr=0.02, l2_reg=1e-3)
+    probe = [0.2, -0.15, 0.35, 0.1, 0.25, -0.3, -0.05, 0.4]
+    anal_grads = mlp.input_gradients(probe)
+    eps = 1e-5
+    for j in range(8):
+        p_hi = list(probe)
+        p_lo = list(probe)
+        p_hi[j] += eps
+        p_lo[j] -= eps
+        fd = (mlp.predict(p_hi) - mlp.predict(p_lo)) / (2.0 * eps)
+        assert abs(anal_grads[j] - fd) < 1e-5, f"Input grad mismatch idx={j}: {anal_grads[j]} vs {fd}"
+
+    # 2) Strict symbol validation (prevent SSRF / path traversal)
+    assert sanitize_symbol(" vti ") == "VTI"
+    assert sanitize_symbol("brk.b") == "BRK.B"
+    for bad in ("../etc/passwd", "VTI?foo=bar", "", "VTI/../../", "WAYTOOLONGTICKERNAME"):
+        try:
+            sanitize_symbol(bad)
+            raise AssertionError(f"Expected ValueError for {bad!r}")
+        except ValueError:
+            pass
+
+    st_q, body_q = dispatch_api_get("/api/quotes", "symbols=../../evil")
+    assert st_q == 400 and "Invalid ticker" in body_q["error"], body_q
+
+    # 3) Custom horizon prediction using seeded local cached history (zero network required)
+    import market_data
+    import quant_nn
+    from datetime import datetime, timedelta, timezone
+
+    base_dt = datetime(2022, 1, 3, tzinfo=timezone.utc)
+    fake_pts = []
+    for k in range(200):
+        d = base_dt + timedelta(days=7 * k)
+        px = 100.0 * ((1.0022) ** k) * (1.0 + 0.02 * math.sin(k * 0.4))
+        fake_pts.append({"t": int(d.timestamp()), "date": d.strftime("%Y-%m-%d"), "price": round(px, 2), "adj": round(px, 2)})
+
+    fake_asset = {
+        "symbol": "TESTX",
+        "name": "Test ETF",
+        "role": "Equity",
+        "expense": "0.03%",
+        "latest_price": fake_pts[-1]["price"],
+        "points": fake_pts,
+        "metrics": compute_series_metrics(fake_pts),
+    }
+
+    orig_fetch = quant_nn.fetch_symbol_history
+    orig_get_mkt = quant_nn.get_market_data
+    try:
+        quant_nn.fetch_symbol_history = lambda sym, force_refresh=False: {**fake_asset, "symbol": sym}
+        quant_nn.get_market_data = lambda force_refresh=False: {"assets": {"VTI": {**fake_asset, "symbol": "VTI"}, "VXUS": {**fake_asset, "symbol": "VXUS"}, "BND": {**fake_asset, "symbol": "BND"}}}
+        out = predict_asset_outlook("TESTX", horizon_weeks=13, amount=10000.0)
+        assert out["symbol"] == "TESTX" and out["horizon_weeks"] == 13
+        pred = out["prediction"]
+        assert pred["bear_val"] <= pred["base_val"] <= pred["bull_val"], pred
+        assert len(out["top_drivers"]) == 4
+        assert len(out["fan"]) >= 4 and out["fan"][0]["week"] == 0 and out["fan"][-1]["week"] == 13
+        assert len(out["stress_scenarios"]) == 3
+    finally:
+        quant_nn.fetch_symbol_history = orig_fetch
+        quant_nn.get_market_data = orig_get_mkt
+
+
 if __name__ == "__main__":
     test_income_and_debt_math()
     test_execution_and_rebalancer_math()
@@ -386,4 +455,5 @@ if __name__ == "__main__":
     test_phase2_anti_double_counting_and_nn_guards()
     test_api_security_validation_and_headers()
     test_health_and_wealth_insights_math()
+    test_nn_input_gradients_and_predictive_outlook()
     print("ALL MATHEMATICAL VERIFICATION TESTS PASSED!")

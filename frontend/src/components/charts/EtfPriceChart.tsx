@@ -5,6 +5,7 @@ import { usePointerScrub } from "../../hooks/usePointerScrub";
 import { fmtUSDExact } from "../../utils/format";
 
 const TF_WEEKS: Record<string, number> = {
+  "1d": 0,
   "1m": 5,
   "3m": 14,
   "6m": 27,
@@ -24,8 +25,13 @@ export function EtfPriceChart({ asset, timeframe, onTimeframeChange, palette }: 
   const { ref, width: W, height: H } = useElementSize<SVGSVGElement>(640, 220);
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
+  const isIntraday = timeframe === "1d";
   const count = TF_WEEKS[timeframe] || 53;
-  const pts: MarketPoint[] = asset?.points?.slice(-count) || [];
+  const pts: MarketPoint[] = isIntraday
+    ? (asset?.intraday_points?.length || 0) >= 2
+      ? asset!.intraday_points!
+      : asset?.points?.slice(-8) || []
+    : asset?.points?.slice(-count) || [];
 
   const padL = 10;
   const padR = 10;
@@ -46,16 +52,26 @@ export function EtfPriceChart({ asset, timeframe, onTimeframeChange, palette }: 
   };
 
   const hasPts = pts.length >= 2 && asset;
-  const startPx = hasPts ? pts[0].adj : 0;
-  const endPx = hasPts ? pts[pts.length - 1].adj : 0;
+  const startPx = hasPts
+    ? isIntraday && asset.prev_close && asset.prev_close > 0
+      ? asset.prev_close
+      : pts[0].adj
+    : 0;
+  const endPx = hasPts ? (isIntraday ? asset.latest_price : pts[pts.length - 1].adj) : 0;
   const activePt = hasPts
     ? hoverIdx !== null && pts[hoverIdx]
       ? pts[hoverIdx]
-      : { price: asset.latest_price, adj: endPx, date: `${timeframe.toUpperCase()} Total Return` }
+      : {
+          price: asset.latest_price,
+          adj: endPx,
+          date: isIntraday ? "Today (Intraday 5m)" : `${timeframe.toUpperCase()} Total Return`,
+        }
     : null;
   const delta = activePt ? activePt.adj - startPx : 0;
   const pct = startPx > 0 ? (delta / startPx) * 100.0 : 0;
   const sign = delta >= 0 ? "+" : "";
+  const dayDelta = asset?.day_change ?? null;
+  const dayPct = asset?.day_change_pct ?? null;
   const color = endPx >= startPx ? palette.pos : palette.neg;
 
   const vals = pts.map((p) => p.adj);
@@ -80,18 +96,25 @@ export function EtfPriceChart({ asset, timeframe, onTimeframeChange, palette }: 
               {asset?.name || "Vanguard Total Stock Market ETF"}
             </span>
           </div>
-          <div className="rh-price num" id="rh-price">
-            {activePt ? fmtUSDExact(activePt.price) : "$—"}
+          <div className="rh-price num" id="rh-price" style={{ display: "flex", alignItems: "baseline", gap: 10, flexWrap: "wrap" }}>
+            <span>{activePt ? fmtUSDExact(activePt.price) : "$—"}</span>
+            {dayDelta !== null && dayPct !== null && (
+              <span className={`signal-badge ${dayDelta >= 0 ? "tone-pos" : "tone-warn"}`} style={{ fontSize: 11.5 }}>
+                {dayDelta >= 0 ? "+" : ""}
+                {fmtUSDExact(dayDelta)} ({dayPct >= 0 ? "+" : ""}
+                {dayPct}%) today
+              </span>
+            )}
           </div>
           <div className={`rh-change num ${activePt ? (delta >= 0 ? "text-pos" : "text-neg") : ""}`} id="rh-change">
             {activePt
-              ? `${sign}${fmtUSDExact(delta)} (${sign}${pct.toFixed(2)}% adj.) • ${activePt.date}`
+              ? `${sign}${fmtUSDExact(delta)} (${sign}${pct.toFixed(2)}% ${isIntraday ? "vs prev close" : "adj."}) • ${activePt.date}`
               : "Market history unavailable"}
           </div>
         </div>
 
         <div className="segmented-control" id="rh-timeframes" role="tablist">
-          {(["1m", "3m", "6m", "1y", "5y", "10y"] as const).map((tf) => {
+          {(["1d", "1m", "3m", "6m", "1y", "5y", "10y"] as const).map((tf) => {
             const active = timeframe === tf;
             return (
               <button
