@@ -22,9 +22,11 @@ from app import (
 from finance_engine import (
     DebtItem,
     IncomeSource,
+    analyze_spending,
     calculate_execution_blueprint,
     calculate_rebalance_buys,
     calculate_total_monthly_income,
+    classify_merchant,
     generate_adaptive_guidance,
     simulate_debt_payoff,
 )
@@ -449,6 +451,40 @@ def test_nn_input_gradients_and_predictive_outlook() -> None:
         quant_nn.get_market_data = orig_get_mkt
 
 
+def test_spending_categorization_and_audit() -> None:
+    assert classify_merchant("Trader Joe's #142") == "groceries"
+    assert classify_merchant("Chipotle Mexican Grill") == "dining"
+    assert classify_merchant("Netflix.com") == "subscriptions"
+    assert classify_merchant("Uber Trip") == "transport"
+    assert classify_merchant("ConEd Electric") == "utilities"
+    assert classify_merchant("Luxury Apartments Rent") == "housing"
+
+    # Itemized spending plan triggers accurate needs vs wants separation and trim verdict
+    plan = build_plan_response(
+        {
+            "incomes": [{"label": "Main", "paystub_net": 2000, "frequency": "biweekly"}],  # $4,333.33/mo
+            "use_itemized_spending": True,
+            "spending_items": [
+                {"merchant": "Apartment Rent", "amount": 1300, "category": "housing"},
+                {"merchant": "Trader Joe's", "amount": 400, "category": "groceries"},
+                {"merchant": "Chipotle & Starbucks", "amount": 450, "category": "dining"},
+                {"merchant": "Netflix & Equinox", "amount": 220, "category": "subscriptions"},
+            ],
+            "debts": [],
+            "investing": {"monthly_invest": 300, "years": 40},
+        }
+    )
+    audit = plan["spending_audit"]
+    assert abs(audit["total_spending"] - 2370.0) < 0.01, audit
+    assert abs(audit["needs_total"] - 1700.0) < 0.01, audit
+    assert abs(audit["wants_total"] - 670.0) < 0.01, audit
+    assert audit["item_count"] == 4
+    assert audit["verdict"]["potential_monthly_save"] > 0 and audit["verdict"]["save_40y_impact"] > 0, audit["verdict"]
+    cats_by_key = {c["key"]: c for c in audit["categories"]}
+    assert cats_by_key["dining"]["status"] == "over", cats_by_key["dining"]
+    assert cats_by_key["subscriptions"]["status"] == "over", cats_by_key["subscriptions"]
+
+
 if __name__ == "__main__":
     test_income_and_debt_math()
     test_execution_and_rebalancer_math()
@@ -461,4 +497,5 @@ if __name__ == "__main__":
     test_api_security_validation_and_headers()
     test_health_and_wealth_insights_math()
     test_nn_input_gradients_and_predictive_outlook()
+    test_spending_categorization_and_audit()
     print("ALL MATHEMATICAL VERIFICATION TESTS PASSED!")

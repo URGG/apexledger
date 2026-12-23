@@ -17,12 +17,15 @@ from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 from finance_engine import (
+    SPENDING_CATEGORIES,
     DebtItem,
     IncomeSource,
     analyze_credit_cards,
+    analyze_spending,
     calculate_execution_blueprint,
     calculate_rebalance_buys,
     calculate_total_monthly_income,
+    classify_merchant,
     compute_financial_health,
     compute_wealth_insights,
     evaluate_debt_vs_invest,
@@ -288,11 +291,44 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
     else:
         raise ValueError("expenses must be an object.")
 
-    rent_expense = _finite_float(expenses_dict.get("rent"), 0.0, lo=0.0, hi=1e7, field="expenses.rent")
-    monthly_expenses = sum(
-        _finite_float(v, 0.0, lo=0.0, hi=1e7, field=f"expenses.{k}")
-        for k, v in expenses_dict.items()
-    )
+    raw_spending_items = data.get("spending_items", [])
+    if raw_spending_items is None:
+        raw_spending_items = []
+    if not isinstance(raw_spending_items, list):
+        raise ValueError("spending_items must be an array.")
+    if len(raw_spending_items) > 150:
+        raise ValueError("Too many spending items (max 150).")
+
+    cleaned_spending_items: list[dict[str, Any]] = []
+    for item in raw_spending_items:
+        if not isinstance(item, dict):
+            raise ValueError("Each spending item must be an object.")
+        amt = _finite_float(item.get("amount"), 0.0, lo=0.0, hi=1e7, field="spending.amount")
+        merch = _clean_str(item.get("merchant"), "Expense", max_len=60)
+        cat_raw = str(item.get("category") or "").strip().lower()
+        cat = cat_raw if cat_raw in SPENDING_CATEGORIES else classify_merchant(merch)
+        essential_val = item.get("essential")
+        cleaned_spending_items.append(
+            {
+                "merchant": merch,
+                "amount": amt,
+                "category": cat,
+                "essential": bool(essential_val) if isinstance(essential_val, bool) else None,
+            }
+        )
+
+    use_itemized = bool(data.get("use_itemized_spending")) and len(cleaned_spending_items) > 0
+    if use_itemized or (cleaned_spending_items and not expenses_dict):
+        rent_expense = sum(
+            float(it["amount"]) for it in cleaned_spending_items if it["category"] == "housing"
+        )
+        monthly_expenses = sum(float(it["amount"]) for it in cleaned_spending_items)
+    else:
+        rent_expense = _finite_float(expenses_dict.get("rent"), 0.0, lo=0.0, hi=1e7, field="expenses.rent")
+        monthly_expenses = sum(
+            _finite_float(v, 0.0, lo=0.0, hi=1e7, field=f"expenses.{k}")
+            for k, v in expenses_dict.items()
+        )
 
     raw_debts = data.get("debts", [])
     if raw_debts is None:
@@ -459,6 +495,17 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
     total_contributed_nominal = run_nom
     investing_now = round(min(monthly_invest, max(0.0, unallocated_buffer)), 2)
 
+    debt_vs_invest = evaluate_debt_vs_invest(debts)
+    spending_audit = analyze_spending(
+        monthly_income=monthly_income,
+        expenses_dict={
+            k: _finite_float(v, 0.0, lo=0.0, hi=1e7, field=f"expenses.{k}")
+            for k, v in expenses_dict.items()
+        },
+        spending_items=cleaned_spending_items,
+        total_min_payments=total_min_payments,
+        free_cash_flow=free_cash_flow,
+    )
     health = compute_financial_health(
         monthly_income=monthly_income,
         monthly_expenses=monthly_expenses,
@@ -471,8 +518,8 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
         debt_plan=debt_plan,
         credit_info=credit_info,
         credit_tier=credit_tier,  # type: ignore[arg-type]
+        wants_expenses=float(spending_audit.get("wants_total", 0.0)) if use_itemized else 0.0,
     )
-    debt_vs_invest = evaluate_debt_vs_invest(debts)
 
     alt_strategy = "snowball" if strategy == "avalanche" else "avalanche"
     debt_whatif: dict[str, Any] = {"has_debt": debt_plan["total_debt"] > 0}
@@ -544,6 +591,7 @@ def build_plan_response(data: dict[str, Any]) -> dict[str, Any]:
             },
         },
         "health": health,
+        "spending_audit": spending_audit,
         "credit": credit_info,
         "debt_plan": debt_plan,
         "debt_whatif": debt_whatif,

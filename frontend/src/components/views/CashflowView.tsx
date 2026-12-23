@@ -8,17 +8,26 @@ import type {
   ParsedPaystubResult,
   PlanResponse,
   PlanState,
+  SpendingCategory,
+  SpendingItem,
 } from "../../types/planner";
 import type { ChartPalette } from "../../hooks/useElementSize";
 import {
   CREDIT_TIER_OPTIONS,
   DEBT_CAT_OPTIONS,
   FREQ_OPTIONS,
+  SPENDING_CAT_OPTIONS,
   STRATEGY_OPTIONS,
 } from "../../data/presets";
 import { scanPaystubUpload } from "../../services/api";
 import { getCapabilities, recordPaystubScan } from "../../services/cloud";
 import { fmtMonths, fmtTargetMonthYear, fmtUSD, fmtUSDExact } from "../../utils/format";
+import {
+  autoCategorizeMerchant,
+  parseBankStatementCsv,
+  parseQuickExpenseText,
+  rollupExpensesFromItems,
+} from "../../utils/spending";
 import { CustomSelect } from "../common/CustomSelect";
 import { TipButton } from "../common/Tooltip";
 import { CashflowDonut } from "../charts/CashflowDonut";
@@ -49,7 +58,7 @@ export function CashflowView({
 }: CashflowViewProps) {
   const [activeStep, setActiveStep] = useState<1 | 2 | 3 | 4>(1);
   const [showAllSteps, setShowAllSteps] = useState(false);
-  const [adviceTab, setAdviceTab] = useState<"plan" | "health" | "compare" | "credit">("plan");
+  const [adviceTab, setAdviceTab] = useState<"plan" | "spending" | "health" | "compare" | "credit">("plan");
   const [yearsWarn, setYearsWarn] = useState(false);
   const [debtHoverText, setDebtHoverText] = useState(
     "Hover or drag across the chart to compare payoff dates"
@@ -58,6 +67,9 @@ export function CashflowView({
   // Paystub scanner local UI state
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
+  const csvInputRef = useRef<HTMLInputElement>(null);
+  const [quickSpendText, setQuickSpendText] = useState("");
+  const [spendImportMsg, setSpendImportMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [scanStatus, setScanStatus] = useState<{ text: string; isError: boolean } | null>(null);
   const [archiveVault, setArchiveVault] = useState(false);
@@ -144,8 +156,52 @@ export function CashflowView({
   const guidance = plan?.guidance;
   const inv = plan?.investing;
   const health = plan?.health;
+  const spendingAudit = plan?.spending_audit;
   const whatif = plan?.debt_whatif;
   const dvi = plan?.debt_vs_invest || [];
+
+  const spendingItems = state.spending_items || [];
+  const isItemized = Boolean(state.use_itemized_spending);
+
+  const updateSpendingItems = (nextItems: SpendingItem[]) => {
+    onUpdateState((prev) => ({
+      ...prev,
+      use_itemized_spending: true,
+      spending_items: nextItems,
+      expenses: rollupExpensesFromItems(nextItems),
+    }));
+  };
+
+  const handleQuickAddSpend = () => {
+    const parsed = parseQuickExpenseText(quickSpendText);
+    if (!parsed.length) {
+      setSpendImportMsg("Tip: type items like 'Trader Joe's 95, Chipotle 18.50, Netflix 16'.");
+      return;
+    }
+    updateSpendingItems([...spendingItems, ...parsed]);
+    setQuickSpendText("");
+    setSpendImportMsg(`Added & categorized ${parsed.length} expense${parsed.length > 1 ? "s" : ""}.`);
+  };
+
+  const handleCsvSelected = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const { items: csvItems, skippedCredits } = parseBankStatementCsv(text);
+      if (!csvItems.length) {
+        setSpendImportMsg("No expense rows recognized in this CSV (check Description & Amount columns).");
+        return;
+      }
+      updateSpendingItems(csvItems);
+      setSpendImportMsg(
+        `Imported & categorized ${csvItems.length} merchants from "${file.name}"` +
+          (skippedCredits > 0 ? ` (skipped ${skippedCredits} credits/payments)` : "") +
+          "."
+      );
+    } catch {
+      setSpendImportMsg("Unable to read CSV file.");
+    }
+  };
 
   const isStepVisible = (step: 1 | 2 | 3 | 4) => showAllSteps || activeStep === step;
 
@@ -158,7 +214,7 @@ export function CashflowView({
               {(
                 [
                   [1, "1. Income"],
-                  [2, "2. Bills"],
+                  [2, "2. Spending"],
                   [3, "3. Debt & Credit"],
                   [4, "4. Investing"],
                 ] as const
@@ -473,49 +529,224 @@ export function CashflowView({
             </div>
           </section>
 
-          {/* Step 2: Living Bills */}
+          {/* Step 2: Living Bills & Itemized Spending */}
           <section className={`surface step-panel ${isStepVisible(2) ? "is-active" : ""}`} data-step-panel="2">
             <div className="surface-head">
               <div>
-                <h2>Essential Monthly Bills</h2>
-                <p className="subcopy">Rent, food, and utilities before debt payoff or investing.</p>
+                <h2>Monthly Spending &amp; Bills</h2>
+                <p className="subcopy">
+                  List every bill or purchase (or import a bank CSV) — we auto-categorize it and flag where you can save.
+                </p>
               </div>
-              <span className="soft-pill num" id="needs-pct-tag">
-                {guidance?.needs_pct ?? 0}% of pay
-              </span>
+              <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+                <div className="segmented-control" id="spending-mode-tabs" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={isItemized}
+                    className={`seg-btn ${isItemized ? "is-active" : ""}`}
+                    onClick={() => {
+                      if (!spendingItems.length) {
+                        const seeded: SpendingItem[] = [
+                          ...(state.expenses.rent > 0 ? [{ merchant: "Rent / Mortgage", amount: state.expenses.rent, category: "housing" as const }] : []),
+                          ...(state.expenses.utilities > 0 ? [{ merchant: "Utilities & Wi-Fi", amount: state.expenses.utilities, category: "utilities" as const }] : []),
+                          ...(state.expenses.groceries > 0 ? [{ merchant: "Groceries", amount: state.expenses.groceries, category: "groceries" as const }] : []),
+                          ...(state.expenses.transport > 0 ? [{ merchant: "Gas, Car & Transit", amount: state.expenses.transport, category: "transport" as const }] : []),
+                          ...(state.expenses.other > 0 ? [{ merchant: "Dining & Subscriptions", amount: state.expenses.other, category: "other" as const }] : []),
+                        ];
+                        updateSpendingItems(seeded.length ? seeded : [{ merchant: "", amount: 0, category: "other" }]);
+                      } else {
+                        onUpdateState((prev) => ({ ...prev, use_itemized_spending: true }));
+                      }
+                    }}
+                  >
+                    Itemized &amp; CSV
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={!isItemized}
+                    className={`seg-btn ${!isItemized ? "is-active" : ""}`}
+                    onClick={() => onUpdateState((prev) => ({ ...prev, use_itemized_spending: false }))}
+                  >
+                    Quick Totals
+                  </button>
+                </div>
+                <span className="soft-pill num" id="needs-pct-tag">
+                  {guidance?.needs_pct ?? 0}% of pay
+                </span>
+              </div>
             </div>
 
-            <div className="field-grid cols-2">
-              {(
-                [
-                  ["rent", "Rent / Mortgage ($)", 25],
-                  ["utilities", "Utilities & Internet ($)", 10],
-                  ["groceries", "Groceries ($)", 25],
-                  ["transport", "Gas, Transit & Insurance ($)", 25],
-                  ["other", "Phone & Subscriptions ($)", 10],
-                ] as const
-              ).map(([field, label, step]) => (
-                <label key={field}>
-                  {label}
+            {isItemized ? (
+              <div>
+                <div className="scan-banner">
+                  <div className="scan-banner-text">
+                    <strong>Import bank CSV or paste everything you spent</strong>
+                    <span>We parse transactions locally, skip card payments, and categorize merchants automatically.</span>
+                  </div>
+                  <div className="scan-actions">
+                    <input
+                      ref={csvInputRef}
+                      type="file"
+                      id="spending-csv-input"
+                      accept=".csv,text/csv"
+                      hidden
+                      onChange={(e) => {
+                        handleCsvSelected(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                    <button
+                      type="button"
+                      id="import-csv-btn"
+                      className="soft-btn"
+                      onClick={() => csvInputRef.current?.click()}
+                    >
+                      Upload Bank CSV
+                    </button>
+                    <button
+                      type="button"
+                      id="add-spend-btn"
+                      className="primary-soft-btn"
+                      onClick={() => updateSpendingItems([...spendingItems, { merchant: "", amount: 0, category: "other" }])}
+                    >
+                      + Add Expense
+                    </button>
+                  </div>
+                </div>
+
+                <div className="quick-paste-row">
                   <input
-                    type="number"
-                    id={`exp_${field}`}
-                    min={0}
-                    step={step}
-                    value={state.expenses[field]}
-                    onChange={(e) =>
-                      onUpdateState((prev) => ({
-                        ...prev,
-                        expenses: {
-                          ...prev.expenses,
-                          [field]: Math.max(0, Number(e.target.value || 0)),
-                        },
-                      }))
-                    }
+                    type="text"
+                    id="quick-spend-input"
+                    placeholder="Quick paste: Trader Joe's 95, Chipotle 18.50, Netflix 16"
+                    value={quickSpendText}
+                    onChange={(e) => setQuickSpendText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") handleQuickAddSpend();
+                    }}
                   />
-                </label>
-              ))}
-            </div>
+                  <button type="button" id="quick-spend-btn" className="soft-btn" onClick={handleQuickAddSpend}>
+                    Auto-Categorize
+                  </button>
+                </div>
+
+                {spendImportMsg && (
+                  <div className="callout-pill" style={{ marginBottom: 10 }}>
+                    {spendImportMsg}
+                  </div>
+                )}
+
+                <div id="spending-items-list" className="dynamic-list">
+                  {spendingItems.map((item, idx) => (
+                    <div key={idx} className="spending-row">
+                      <label>
+                        Merchant / Expense
+                        <input
+                          type="text"
+                          maxLength={60}
+                          placeholder="e.g. Trader Joe's, Netflix..."
+                          value={item.merchant}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            const next = [...spendingItems];
+                            const autoCat = item.category === "other" || !item.merchant.trim() ? autoCategorizeMerchant(val) : item.category;
+                            next[idx] = { ...next[idx], merchant: val, category: autoCat };
+                            updateSpendingItems(next);
+                          }}
+                        />
+                      </label>
+                      <label>
+                        Monthly ($)
+                        <input
+                          type="number"
+                          min={0}
+                          step={5}
+                          value={item.amount}
+                          onChange={(e) => {
+                            const next = [...spendingItems];
+                            next[idx] = { ...next[idx], amount: Math.max(0, Number(e.target.value || 0)) };
+                            updateSpendingItems(next);
+                          }}
+                        />
+                      </label>
+                      <div className="field-label">
+                        <span>Category</span>
+                        <CustomSelect<SpendingCategory>
+                          options={SPENDING_CAT_OPTIONS}
+                          value={item.category}
+                          onChange={(category) => {
+                            const next = [...spendingItems];
+                            next[idx] = { ...next[idx], category };
+                            updateSpendingItems(next);
+                          }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-remove"
+                        aria-label="Remove expense item"
+                        title="Remove expense"
+                        onClick={() => {
+                          const next = [...spendingItems];
+                          next.splice(idx, 1);
+                          updateSpendingItems(next);
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="callout-pill num" style={{ marginTop: 10, display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <span>
+                    {spendingItems.length} categorized items totaling{" "}
+                    <strong>{fmtUSD(spendingItems.reduce((acc, s) => acc + Number(s.amount || 0), 0))}/mo</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="link-btn"
+                    onClick={() => setAdviceTab("spending")}
+                  >
+                    View Spending Audit →
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="field-grid cols-2">
+                {(
+                  [
+                    ["rent", "Rent / Mortgage ($)", 25],
+                    ["utilities", "Utilities & Internet ($)", 10],
+                    ["groceries", "Groceries ($)", 25],
+                    ["transport", "Gas, Transit & Insurance ($)", 25],
+                    ["other", "Phone, Dining & Subscriptions ($)", 10],
+                  ] as const
+                ).map(([field, label, step]) => (
+                  <label key={field}>
+                    {label}
+                    <input
+                      type="number"
+                      id={`exp_${field}`}
+                      min={0}
+                      step={step}
+                      value={state.expenses[field]}
+                      onChange={(e) =>
+                        onUpdateState((prev) => ({
+                          ...prev,
+                          expenses: {
+                            ...prev.expenses,
+                            [field]: Math.max(0, Number(e.target.value || 0)),
+                          },
+                        }))
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            )}
 
             <div className="step-footer">
               <button type="button" className="soft-btn" onClick={() => setActiveStep(1)}>
@@ -1163,6 +1394,7 @@ export function CashflowView({
                 {(
                   [
                     ["plan", "Action Plan"],
+                    ["spending", "Spending Audit"],
                     ["health", "Health Score"],
                     ["compare", "Pay vs. Invest"],
                     ["credit", "Build Credit"],
@@ -1195,6 +1427,98 @@ export function CashflowView({
                   );
                 })}
               </div>
+            </div>
+
+            <div className={`advice-pane ${adviceTab === "spending" ? "is-active" : ""}`} id="pane-spending">
+              {spendingAudit ? (
+                <>
+                  <div className={`advice-item tone-${SAFE_TONES.has(spendingAudit.verdict.tone) ? spendingAudit.verdict.tone : "info"}`} style={{ marginBottom: 12 }}>
+                    <span className="advice-tag">
+                      Spending Verdict • Needs {spendingAudit.needs_pct}% / Wants {spendingAudit.wants_pct}% / Leftover{" "}
+                      {spendingAudit.savings_rate_pct}%
+                    </span>
+                    <div className="advice-title">{spendingAudit.verdict.headline}</div>
+                    <div className="advice-detail">{spendingAudit.verdict.detail}</div>
+                  </div>
+
+                  {spendingAudit.categories.length > 0 ? (
+                    <>
+                      <strong style={{ display: "block", fontSize: 12.5, marginBottom: 8 }}>
+                        Where Your Paycheck Goes by Category
+                      </strong>
+                      <div className="spend-cat-list num" style={{ marginBottom: 14 }}>
+                        {spendingAudit.categories.map((cat) => {
+                          const barPct = Math.min(100, Math.round((cat.pct_of_income / Math.max(cat.benchmark_pct * 1.5, 10)) * 100));
+                          const badgeCls =
+                            cat.status === "over" ? "tone-pay" : cat.status === "watch" ? "tone-balanced" : "tone-invest";
+                          const badgeTxt =
+                            cat.status === "over" ? "Cut Back" : cat.status === "watch" ? "Watch" : "Healthy";
+                          const barCol =
+                            cat.status === "over" ? "var(--neg)" : cat.status === "watch" ? "var(--warn)" : "var(--pos)";
+                          return (
+                            <div key={cat.key} className="spend-cat-row">
+                              <div className="spend-cat-top">
+                                <span>
+                                  <strong>{cat.label}</strong>{" "}
+                                  <span className="muted small">
+                                    ({fmtUSD(cat.amount)} • {cat.pct_of_income}% vs ≤{cat.benchmark_pct}% target)
+                                  </span>
+                                </span>
+                                <span className={`dvi-badge ${badgeCls}`}>{badgeTxt}</span>
+                              </div>
+                              <div className="pillar-bar-track">
+                                <div className="pillar-bar-fill" style={{ width: `${barPct}%`, background: barCol }} />
+                              </div>
+                              <div className="small muted">{cat.tip}</div>
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <strong style={{ display: "block", fontSize: 12.5, marginBottom: 8 }}>
+                        Complete List of What You Spent Money On ({spendingAudit.item_count} items)
+                      </strong>
+                      <div className="table-wrap">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Expense / Merchant</th>
+                              <th>Category</th>
+                              <th>Type</th>
+                              <th>Monthly ($)</th>
+                            </tr>
+                          </thead>
+                          <tbody id="spending-audit-items-body">
+                            {spendingAudit.items.map((it, i) => (
+                              <tr key={`${it.merchant}-${i}`}>
+                                <td>
+                                  <strong>{it.merchant}</strong>
+                                </td>
+                                <td className="small muted">{it.category_label}</td>
+                                <td>
+                                  <span className={`signal-badge ${it.essential ? "tone-brand" : "tone-warn"}`}>
+                                    {it.tag}
+                                  </span>
+                                </td>
+                                <td className="num">
+                                  <strong>{fmtUSDExact(it.amount)}</strong>{" "}
+                                  <span className="muted small">({it.pct_of_income}%)</span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="empty-state">
+                      Add your monthly bills or purchases in Step 2 to see your full categorized spending audit.
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="empty-state">Calculating spending audit...</div>
+              )}
             </div>
 
             <div className={`advice-pane ${adviceTab === "health" ? "is-active" : ""}`} id="pane-health">

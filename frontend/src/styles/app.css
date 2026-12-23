@@ -965,6 +965,48 @@ input[type="range"] {
   border: 1px solid var(--hairline);
 }
 
+.quick-paste-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.spending-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(88px, 0.7fr) minmax(135px, 1fr) 32px;
+  gap: 8px;
+  align-items: end;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--hairline);
+}
+
+.spend-cat-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.spend-cat-row {
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.spend-cat-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
 .debt-card-row {
   display: flex;
   flex-direction: column;
@@ -2391,7 +2433,9 @@ details.audit-drawer summary {
     flex: 1 1 100%;
   }
 
-  .income-row {
+  .income-row,
+  .spending-row,
+  .quick-paste-row {
     grid-template-columns: 1fr;
   }
 

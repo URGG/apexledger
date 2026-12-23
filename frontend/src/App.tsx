@@ -32,6 +32,11 @@ function normalizeState(raw: Partial<PlanState>): PlanState {
     incomes: raw.incomes?.length ? raw.incomes : base.incomes,
     debts: Array.isArray(raw.debts) ? raw.debts : [],
     expenses: { ...base.expenses, ...(raw.expenses || {}) },
+    spending_items: Array.isArray(raw.spending_items) ? raw.spending_items : base.spending_items || [],
+    use_itemized_spending:
+      typeof raw.use_itemized_spending === "boolean"
+        ? raw.use_itemized_spending
+        : Boolean(raw.spending_items?.length),
     investing: {
       ...base.investing,
       ...rawInv,

@@ -1,5 +1,14 @@
 export type PayFrequency = "weekly" | "biweekly" | "semimonthly" | "monthly";
 export type DebtCategory = "credit_card" | "auto" | "student" | "personal" | "other";
+export type SpendingCategory =
+  | "housing"
+  | "utilities"
+  | "groceries"
+  | "transport"
+  | "dining"
+  | "subscriptions"
+  | "shopping"
+  | "other";
 export type CreditTier = "none" | "building" | "fair" | "good" | "excellent";
 export type PayoffStrategy = "avalanche" | "snowball";
 export type BrokerageId = "fidelity" | "vanguard" | "schwab";
@@ -22,6 +31,12 @@ export interface Expenses {
   groceries: number;
   transport: number;
   other: number;
+}
+
+export interface SpendingItem {
+  merchant: string;
+  amount: number;
+  category: SpendingCategory;
 }
 
 export interface DebtItem {
@@ -64,6 +79,8 @@ export interface PlanState {
   incomes: IncomeSource[];
   extra_income: number;
   expenses: Expenses;
+  spending_items?: SpendingItem[];
+  use_itemized_spending?: boolean;
   debts: DebtItem[];
   credit_tier: CreditTier;
   strategy: PayoffStrategy;
@@ -228,6 +245,48 @@ export interface CostOfWaitingPoint {
   final_nominal: number;
 }
 
+export interface SpendingCategorySummary {
+  key: SpendingCategory;
+  label: string;
+  amount: number;
+  pct_of_income: number;
+  benchmark_pct: number;
+  essential: boolean;
+  status: "healthy" | "watch" | "over";
+  trim_monthly: number;
+  tip: string;
+}
+
+export interface SpendingAuditItem {
+  merchant: string;
+  category: SpendingCategory;
+  category_label: string;
+  amount: number;
+  pct_of_income: number;
+  essential: boolean;
+  tag: string;
+}
+
+export interface SpendingAudit {
+  total_spending: number;
+  needs_total: number;
+  wants_total: number;
+  needs_pct: number;
+  wants_pct: number;
+  savings_rate_pct: number;
+  item_count: number;
+  categories: SpendingCategorySummary[];
+  items: SpendingAuditItem[];
+  verdict: {
+    status: string;
+    tone: "good" | "info" | "warn" | "danger";
+    headline: string;
+    detail: string;
+    potential_monthly_save: number;
+    save_40y_impact: number;
+  };
+}
+
 export interface PlanResponse {
   cashflow: {
     monthly_income: number;
@@ -242,6 +301,7 @@ export interface PlanResponse {
     breakdown: CashflowBreakdown;
   };
   health: FinancialHealth;
+  spending_audit?: SpendingAudit;
   credit: {
     card_count: number;
     total_card_balance: number;

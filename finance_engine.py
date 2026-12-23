@@ -796,6 +796,7 @@ def compute_financial_health(
     debt_plan: dict,
     credit_info: dict,
     credit_tier: CreditTier,
+    wants_expenses: float = 0.0,
 ) -> dict:
     """Compute transparent 0-100 financial wellness score and 50/30/20 allocation mix."""
     if monthly_income <= 0:
@@ -814,7 +815,8 @@ def compute_financial_health(
             "budget_50_30_20": {"needs_pct": 0.0, "wealth_pct": 0.0, "flex_pct": 0.0},
         }
 
-    fixed_needs = monthly_expenses + total_min_payments
+    essential_expenses = max(0.0, monthly_expenses - max(0.0, wants_expenses))
+    fixed_needs = essential_expenses + total_min_payments
     needs_ratio = fixed_needs / monthly_income
     margin_score = max(0, min(25, round((1.0 - max(0.0, needs_ratio - 0.50) / 0.50) * 25))) if needs_ratio < 1.0 else 0
 
@@ -881,4 +883,222 @@ def compute_financial_health(
             {"name": "Credit & Investing", "score": credit_vel_score, "max": 25},
         ],
         "budget_50_30_20": {"needs_pct": needs_pct, "wealth_pct": wealth_pct, "flex_pct": flex_pct},
+    }
+
+
+SPENDING_CATEGORIES: dict[str, dict[str, object]] = {
+    "housing": {"label": "Housing & Rent", "essential": True, "benchmark_pct": 30.0},
+    "utilities": {"label": "Utilities, Phone & Wi-Fi", "essential": True, "benchmark_pct": 8.0},
+    "groceries": {"label": "Groceries & Home", "essential": True, "benchmark_pct": 12.0},
+    "transport": {"label": "Gas, Car & Transit", "essential": True, "benchmark_pct": 12.0},
+    "dining": {"label": "Dining Out & Coffee", "essential": False, "benchmark_pct": 6.0},
+    "subscriptions": {"label": "Subscriptions & Gyms", "essential": False, "benchmark_pct": 3.0},
+    "shopping": {"label": "Shopping, Fun & Travel", "essential": False, "benchmark_pct": 8.0},
+    "other": {"label": "Health, Personal & Other", "essential": False, "benchmark_pct": 6.0},
+}
+
+_MERCHANT_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
+    ("housing", ("rent", "mortgage", "apartment", "hoa", "landlord", "lease", "property")),
+    ("utilities", ("electric", "water", "sewer", "pg&e", "coned", "duke energy", "internet", "wifi", "wi-fi", "comcast", "xfinity", "spectrum", "fiber", "verizon", "at&t", "att ", "t-mobile", "tmobile", "mint mobile", "utility", "utilities")),
+    ("groceries", ("trader joe", "whole foods", "kroger", "safeway", "aldi", "costco", "sam's club", "publix", "wegmans", "heb", "sprouts", "albertsons", "grocer", "supermarket", "market basket")),
+    ("transport", ("uber ", "lyft", "shell", "chevron", "exxon", "mobil", "bp ", "gas", "fuel", "geico", "progressive", "state farm", "allstate", "auto ins", "car wash", "parking", "toll", "ezpass", "metro", "mta", "bart", "transit", "train", "dmv")),
+    ("subscriptions", ("netflix", "spotify", "hulu", "disney", "hbo", "max ", "apple tv", "apple one", "icloud", "youtube", "chatgpt", "openai", "patreon", "planet fitness", "equinox", "la fitness", "24 hour", "ymca", "membership", "subscription", "audible", "kindle", "xbox", "playstation plus")),
+    ("dining", ("chipotle", "starbucks", "dunkin", "doordash", "ubereats", "uber eats", "grubhub", "instacart", "mcdonald", "chick-fil-a", "sweetgreen", "panera", "taco bell", "wendy", "pizza", "sushi", "ramen", "thai", "coffee", "cafe", "boba", "bakery", "restaurant", "diner", "bar ", "pub ", "grill")),
+    ("shopping", ("amazon", "amzn", "target", "walmart", "best buy", "apple store", "nike", "adidas", "sephora", "ulta", "nordstrom", "zara", "uniqlo", "ikea", "home depot", "lowe's", "ticketmaster", "stubhub", "airbnb", "airline", "delta", "united", "southwest", "hotel", "steam")),
+]
+
+
+def classify_merchant(merchant: str) -> str:
+    """Auto-classify a merchant or expense description into a canonical spending category."""
+    low = f" {(merchant or '').lower()} "
+    for cat, kws in _MERCHANT_KEYWORDS:
+        for kw in kws:
+            if kw in low:
+                return cat
+    return "other"
+
+
+def analyze_spending(
+    monthly_income: float,
+    expenses_dict: dict[str, float],
+    spending_items: list[dict[str, object]],
+    total_min_payments: float,
+    free_cash_flow: float,
+) -> dict:
+    """Categorize all monthly spending, benchmark vs take-home pay, and generate save/cut guidance."""
+    norm_items: list[dict] = []
+    if spending_items:
+        for row in spending_items:
+            amt = round(max(0.0, float(row.get("amount", 0) or 0)), 2)
+            if amt <= 0.01:
+                continue
+            merch = str(row.get("merchant") or "Expense").strip()[:60] or "Expense"
+            raw_cat = str(row.get("category") or "").strip().lower()
+            cat = raw_cat if raw_cat in SPENDING_CATEGORIES else classify_merchant(merch)
+            meta = SPENDING_CATEGORIES[cat]
+            essential = bool(row.get("essential")) if row.get("essential") is not None else bool(meta["essential"])
+            tag = "Subscription" if cat == "subscriptions" else ("Essential Need" if essential else "Flexible Want")
+            pct = round((amt / monthly_income) * 100.0, 1) if monthly_income > 0 else 0.0
+            norm_items.append(
+                {
+                    "merchant": merch,
+                    "category": cat,
+                    "category_label": meta["label"],
+                    "amount": amt,
+                    "pct_of_income": pct,
+                    "essential": essential,
+                    "tag": tag,
+                }
+            )
+    else:
+        bucket_map = [
+            ("rent", "housing", "Rent / Mortgage"),
+            ("utilities", "utilities", "Utilities & Internet"),
+            ("groceries", "groceries", "Groceries"),
+            ("transport", "transport", "Gas, Transit & Auto"),
+            ("other", "other", "Phone, Dining & Subscriptions"),
+        ]
+        for exp_k, cat, lbl in bucket_map:
+            amt = round(max(0.0, float(expenses_dict.get(exp_k, 0) or 0)), 2)
+            if amt <= 0.01:
+                continue
+            meta = SPENDING_CATEGORIES[cat]
+            pct = round((amt / monthly_income) * 100.0, 1) if monthly_income > 0 else 0.0
+            norm_items.append(
+                {
+                    "merchant": lbl,
+                    "category": cat,
+                    "category_label": meta["label"],
+                    "amount": amt,
+                    "pct_of_income": pct,
+                    "essential": bool(meta["essential"]),
+                    "tag": "Essential Need" if meta["essential"] else "Flexible Want",
+                }
+            )
+
+    norm_items.sort(key=lambda x: -x["amount"])
+
+    cat_totals: dict[str, float] = {k: 0.0 for k in SPENDING_CATEGORIES}
+    needs_total = 0.0
+    wants_total = 0.0
+    for it in norm_items:
+        cat_totals[it["category"]] = round(cat_totals[it["category"]] + it["amount"], 2)
+        if it["essential"]:
+            needs_total += it["amount"]
+        else:
+            wants_total += it["amount"]
+
+    total_spending = round(needs_total + wants_total, 2)
+    categories: list[dict] = []
+    total_trim_opportunity = 0.0
+
+    for cat_key, amt in sorted(cat_totals.items(), key=lambda kv: -kv[1]):
+        if amt <= 0.01:
+            continue
+        meta = SPENDING_CATEGORIES[cat_key]
+        bench_pct = float(meta["benchmark_pct"])
+        pct = round((amt / monthly_income) * 100.0, 1) if monthly_income > 0 else 0.0
+        target_dollars = monthly_income * (bench_pct / 100.0) if monthly_income > 0 else 0.0
+        excess = max(0.0, round(amt - target_dollars, 0))
+
+        if monthly_income <= 0:
+            status = "watch"
+            tip = "Add your monthly take-home pay to benchmark this category."
+        elif pct > bench_pct * 1.25 and excess >= 25:
+            status = "over"
+            if not meta["essential"]:
+                total_trim_opportunity += excess
+            tip = f"{pct}% of take-home (target ≤{bench_pct:.0f}%). Trimming ~${excess:,.0f}/mo frees ${excess * 12:,.0f}/yr."
+        elif pct > bench_pct and excess >= 15:
+            status = "watch"
+            if not meta["essential"]:
+                total_trim_opportunity += round(excess * 0.5, 0)
+            tip = f"Slightly above the {bench_pct:.0f}% target (~${excess:,.0f}/mo over)."
+        else:
+            status = "healthy"
+            tip = f"Healthy share of take-home pay (within the {bench_pct:.0f}% guideline)."
+
+        categories.append(
+            {
+                "key": cat_key,
+                "label": meta["label"],
+                "amount": amt,
+                "pct_of_income": pct,
+                "benchmark_pct": bench_pct,
+                "essential": bool(meta["essential"]),
+                "status": status,
+                "trim_monthly": excess if status == "over" else 0.0,
+                "tip": tip,
+            }
+        )
+
+    wants_excess_floor = round(max(0.0, wants_total - monthly_income * 0.15), 0) if monthly_income > 0 else 0.0
+    potential_save = round(max(total_trim_opportunity, wants_excess_floor if free_cash_flow < monthly_income * 0.2 else 0.0), 0)
+    if free_cash_flow < 0:
+        potential_save = max(potential_save, round(abs(free_cash_flow), 0))
+
+    # 40-year compound impact at 5.9% real annualized return if potential_save is invested
+    r_mo = 0.059 / 12.0
+    save_40y_impact = round(potential_save * (((1.0 + r_mo) ** 480 - 1.0) / r_mo), 0) if potential_save > 0 else 0.0
+
+    needs_pct = round((needs_total / monthly_income) * 100.0, 1) if monthly_income > 0 else 0.0
+    wants_pct = round((wants_total / monthly_income) * 100.0, 1) if monthly_income > 0 else 0.0
+    savings_rate_pct = round((max(0.0, free_cash_flow) / monthly_income) * 100.0, 1) if monthly_income > 0 else 0.0
+
+    if monthly_income <= 0:
+        verdict = {
+            "status": "setup",
+            "tone": "info",
+            "headline": "Enter Your Monthly Income to Audit Spending",
+            "detail": "Once we know your monthly take-home pay, we score every category and show exactly how much you can save.",
+            "potential_monthly_save": 0.0,
+            "save_40y_impact": 0.0,
+        }
+    elif free_cash_flow < 0:
+        verdict = {
+            "status": "overspending",
+            "tone": "danger",
+            "headline": f"Urgent: Spending + Minimums Exceed Income by ${abs(free_cash_flow):,.0f}/mo",
+            "detail": (
+                f"You need to free up at least ${abs(free_cash_flow):,.0f}/mo to stop going backward. "
+                + (f"Start by trimming ${min(potential_save, wants_total):,.0f}/mo from flexible wants ({wants_pct}% of pay)." if wants_total > 0 else "Review housing, auto, or debt refinancing options.")
+            ),
+            "potential_monthly_save": potential_save,
+            "save_40y_impact": save_40y_impact,
+        }
+    elif savings_rate_pct < 15.0 or potential_save >= 100:
+        verdict = {
+            "status": "trim_wants",
+            "tone": "warn",
+            "headline": f"Room to Save More — Trim ~${potential_save:,.0f}/mo",
+            "detail": (
+                f"After ${total_spending:,.0f} in bills/purchases and ${total_min_payments:,.0f} debt minimums, your leftover savings rate is {savings_rate_pct}%. "
+                + (f"Cutting ~${potential_save:,.0f}/mo in non-essential categories invests an extra ${potential_save * 12:,.0f}/yr (~${save_40y_impact:,.0f} in today's $ over 40 yrs)." if potential_save > 0 else "Aim to push leftover cash above 20% of net pay.")
+            ),
+            "potential_monthly_save": potential_save,
+            "save_40y_impact": save_40y_impact,
+        }
+    else:
+        verdict = {
+            "status": "healthy",
+            "tone": "good",
+            "headline": f"Strong Spending Discipline ({savings_rate_pct}% Left to Save & Invest)",
+            "detail": (
+                f"Essentials (${needs_total:,.0f} / {needs_pct}%) and flexible wants (${wants_total:,.0f} / {wants_pct}%) leave ${free_cash_flow:,.0f}/mo to clear debt or invest."
+            ),
+            "potential_monthly_save": potential_save,
+            "save_40y_impact": save_40y_impact,
+        }
+
+    return {
+        "total_spending": total_spending,
+        "needs_total": round(needs_total, 2),
+        "wants_total": round(wants_total, 2),
+        "needs_pct": needs_pct,
+        "wants_pct": wants_pct,
+        "savings_rate_pct": savings_rate_pct,
+        "item_count": len(norm_items),
+        "categories": categories,
+        "items": norm_items,
+        "verdict": verdict,
     }

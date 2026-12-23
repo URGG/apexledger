@@ -8,6 +8,7 @@ import type {
   PayoffStrategy,
   PlanState,
   SelectOption,
+  SpendingCategory,
   TargetPortfolio,
 } from "../types/planner";
 
@@ -29,6 +30,16 @@ export const PRESETS: Record<PresetKey, PlanState> = {
     incomes: [{ label: "Primary Job", paystub_net: 1950, frequency: "biweekly" }],
     extra_income: 0,
     expenses: { rent: 1350, utilities: 180, groceries: 400, transport: 280, other: 150 },
+    use_itemized_spending: true,
+    spending_items: [
+      { merchant: "Apartment Rent", amount: 1350, category: "housing" },
+      { merchant: "Electric & Fiber Wi-Fi", amount: 125, category: "utilities" },
+      { merchant: "Mobile Phone Plan", amount: 55, category: "utilities" },
+      { merchant: "Trader Joe's & Groceries", amount: 400, category: "groceries" },
+      { merchant: "Auto Insurance & Gas", amount: 280, category: "transport" },
+      { merchant: "Dining Out & Coffee", amount: 105, category: "dining" },
+      { merchant: "Streaming & Gym Memberships", amount: 45, category: "subscriptions" },
+    ],
     credit_tier: "fair",
     strategy: "avalanche",
     extra_debt_pct: 85,
@@ -52,6 +63,14 @@ export const PRESETS: Record<PresetKey, PlanState> = {
     incomes: [{ label: "Main Job", paystub_net: 1450, frequency: "biweekly" }],
     extra_income: 200,
     expenses: { rent: 950, utilities: 120, groceries: 320, transport: 180, other: 100 },
+    use_itemized_spending: true,
+    spending_items: [
+      { merchant: "Shared Rent", amount: 950, category: "housing" },
+      { merchant: "Utilities & Internet", amount: 120, category: "utilities" },
+      { merchant: "Groceries", amount: 320, category: "groceries" },
+      { merchant: "Transit & Fuel", amount: 180, category: "transport" },
+      { merchant: "Dining & Streaming", amount: 100, category: "dining" },
+    ],
     credit_tier: "building",
     strategy: "avalanche",
     extra_debt_pct: 80,
@@ -75,6 +94,15 @@ export const PRESETS: Record<PresetKey, PlanState> = {
     ],
     extra_income: 0,
     expenses: { rent: 2200, utilities: 260, groceries: 700, transport: 450, other: 250 },
+    use_itemized_spending: true,
+    spending_items: [
+      { merchant: "Home Rent / Mortgage", amount: 2200, category: "housing" },
+      { merchant: "Power, Water & Wi-Fi", amount: 260, category: "utilities" },
+      { merchant: "Household Groceries", amount: 700, category: "groceries" },
+      { merchant: "Gas, Tolls & Auto Insurance", amount: 450, category: "transport" },
+      { merchant: "Restaurants & Takeout", amount: 180, category: "dining" },
+      { merchant: "Subscriptions & Streaming", amount: 70, category: "subscriptions" },
+    ],
     credit_tier: "good",
     strategy: "avalanche",
     extra_debt_pct: 85,
@@ -99,6 +127,15 @@ export const PRESETS: Record<PresetKey, PlanState> = {
     incomes: [{ label: "Salary", paystub_net: 2600, frequency: "biweekly" }],
     extra_income: 0,
     expenses: { rent: 1550, utilities: 190, groceries: 450, transport: 250, other: 200 },
+    use_itemized_spending: true,
+    spending_items: [
+      { merchant: "Apartment Rent", amount: 1550, category: "housing" },
+      { merchant: "Utilities & Mobile", amount: 190, category: "utilities" },
+      { merchant: "Groceries", amount: 450, category: "groceries" },
+      { merchant: "Gas & Insurance", amount: 250, category: "transport" },
+      { merchant: "Dining Out", amount: 140, category: "dining" },
+      { merchant: "Subscriptions", amount: 60, category: "subscriptions" },
+    ],
     credit_tier: "excellent",
     strategy: "avalanche",
     extra_debt_pct: 85,
@@ -119,6 +156,8 @@ export const PRESETS: Record<PresetKey, PlanState> = {
     incomes: [{ label: "My Paystub", paystub_net: 0, frequency: "biweekly" }],
     extra_income: 0,
     expenses: { rent: 0, utilities: 0, groceries: 0, transport: 0, other: 0 },
+    use_itemized_spending: false,
+    spending_items: [],
     credit_tier: "none",
     strategy: "avalanche",
     extra_debt_pct: 85,
@@ -158,6 +197,17 @@ export const DEBT_CAT_OPTIONS: SelectOption<DebtCategory>[] = [
   { value: "student", label: "Student Loan", desc: "Education debt" },
   { value: "personal", label: "Personal Loan", desc: "Unsecured installment" },
   { value: "other", label: "Other Debt", desc: "Medical or misc" },
+];
+
+export const SPENDING_CAT_OPTIONS: SelectOption<SpendingCategory>[] = [
+  { value: "housing", label: "Housing / Rent", desc: "Essential fixed shelter (≤30%)" },
+  { value: "utilities", label: "Utilities & Phone", desc: "Essential bills & Wi-Fi (≤8%)" },
+  { value: "groceries", label: "Groceries", desc: "Essential home food (≤12%)" },
+  { value: "transport", label: "Gas, Car & Transit", desc: "Fuel, insurance, transit (≤12%)" },
+  { value: "dining", label: "Dining Out & Coffee", desc: "Restaurants, bars & takeout (≤6%)" },
+  { value: "subscriptions", label: "Subscriptions & Gym", desc: "Streaming, apps & memberships (≤3%)" },
+  { value: "shopping", label: "Shopping & Fun", desc: "Retail, concerts & travel (≤8%)" },
+  { value: "other", label: "Health & Other", desc: "Medical, gifts & misc (≤6%)" },
 ];
 
 export const CREDIT_TIER_OPTIONS: SelectOption<CreditTier>[] = [
